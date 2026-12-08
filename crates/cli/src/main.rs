@@ -564,6 +564,7 @@ fn print_outcome(outcome: &install::SetupReport) {
     }
     println!("  facades       {}", yes_no(outcome.facades));
     println!("  settings patch {}", yes_no(outcome.patched));
+    println!("  native images {}", yes_no(outcome.native_images));
     println!("  plugin loader {}", yes_no(outcome.pluginloader));
     println!("  webview2      {}", yes_no(outcome.webview2));
     println!("  url handler   {}", yes_no(outcome.url_handler));

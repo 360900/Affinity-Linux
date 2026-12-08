@@ -1,4 +1,4 @@
-//! Post-install extras: WinRT facades, PluginLoader, WebView2.
+//! Post-install extras: WinRT facades, PluginLoader, native images, WebView2.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use crate::http;
 use crate::journal::Report;
 use crate::manifest::now_epoch;
 use crate::runner::{self, RunOptions, RunResult, Stream};
-use crate::{WINE_DIR_NAME, seven_zip_out, wine};
+use crate::{WINE_DIR_NAME, app_exe, seven_zip_out, wine};
 
 const DOTNET48_URL: &str = "https://download.visualstudio.microsoft.com/download/pr/7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/ndp48-x86-x64-allos-enu.exe";
 const DOTNET48_SHA256: &str = "95889d6de3f2070c07790ad6cf2000d33d9a1bdfc6a381725ab82ab1c314fd53";
@@ -221,6 +221,58 @@ where
     let _ = fs::remove_dir_all(&temp);
     report.info("PluginLoader + WineFix installed");
     Ok(true)
+}
+
+/// Windows precompiles installed .NET apps in the background; under Wine
+/// nothing does, so Affinity JIT-compiles at every launch. Native images cut
+/// the first studio switch from ~1.3 s to ~0.8 s. The 64-bit ngen can hang
+/// under Wine 11's WoW64, so failing only warns.
+pub fn precompile<F>(
+    prefix: &Path,
+    dry_run: bool,
+    log_path: Option<PathBuf>,
+    on_line: F,
+) -> Result<bool>
+where
+    F: FnMut(Stream, &str),
+{
+    let mut sink = on_line;
+    let mut report = Report::new(log_path, &mut sink);
+    let framework = "C:\\windows\\Microsoft.NET\\Framework64\\v4.0.30319";
+    let args = [
+        format!("{framework}\\ngen.exe"),
+        "install".into(),
+        "C:\\Program Files\\Affinity\\Affinity\\Affinity.exe".into(),
+    ];
+    report.info("Compiling Affinity to native images (ngen)");
+    if dry_run {
+        report.info(format!("    wine {}", args.join(" ")));
+        return Ok(true);
+    }
+    let ngen = prefix.join("drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/ngen.exe");
+    if !ngen.is_file() || !app_exe(prefix).is_file() {
+        report.warn("skipping native images: ngen.exe or Affinity is missing");
+        return Ok(false);
+    }
+    let wine_dir = prefix.join(WINE_DIR_NAME);
+    let mut cmd = Command::new(wine_dir.join("bin/wine"));
+    cmd.args(&args);
+    let envs = wine::wine_env(prefix, &wine_dir, "-all");
+    let result = run(&mut report, cmd, &envs, Duration::from_secs(900))?;
+    if result.success() {
+        report.info("Affinity compiled to native images");
+        return Ok(true);
+    }
+    report.warn(format!(
+        "ngen did not finish ({}); Affinity runs without native images",
+        if result.stalled {
+            "stalled".to_string()
+        } else {
+            result.status.to_string()
+        }
+    ));
+    wine::kill_prefix(prefix, Some(&wine_dir), &mut report);
+    Ok(false)
 }
 
 pub fn install_webview2<F>(

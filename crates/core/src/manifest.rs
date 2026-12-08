@@ -17,6 +17,7 @@ pub const STEP_WINETRICKS: &str = "winetricks";
 pub const STEP_BACKENDS: &str = "backends";
 pub const STEP_INSTALLER: &str = "installer";
 pub const STEP_PATCH: &str = "patch";
+pub const STEP_NATIVE_IMAGES: &str = "native-images";
 pub const STEP_PLUGINLOADER: &str = "pluginloader";
 pub const STEP_FACADES: &str = "facades";
 pub const STEP_WEBVIEW2: &str = "webview2";
@@ -30,6 +31,7 @@ pub const ALL_STEPS: &[&str] = &[
     STEP_BACKENDS,
     STEP_INSTALLER,
     STEP_PATCH,
+    STEP_NATIVE_IMAGES,
     STEP_PLUGINLOADER,
     STEP_FACADES,
     STEP_WEBVIEW2,

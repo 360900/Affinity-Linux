@@ -16,8 +16,9 @@ use crate::config::GpuBackend;
 use crate::distro::OsRelease;
 use crate::journal::Report;
 use crate::manifest::{
-    Manifest, STEP_BACKENDS, STEP_DEPS, STEP_DESKTOP, STEP_FACADES, STEP_INSTALLER, STEP_PATCH,
-    STEP_PLUGINLOADER, STEP_PREFIX, STEP_WEBVIEW2, STEP_WINE, STEP_WINETRICKS, StepStatus,
+    Manifest, STEP_BACKENDS, STEP_DEPS, STEP_DESKTOP, STEP_FACADES, STEP_INSTALLER,
+    STEP_NATIVE_IMAGES, STEP_PATCH, STEP_PLUGINLOADER, STEP_PREFIX, STEP_WEBVIEW2, STEP_WINE,
+    STEP_WINETRICKS, StepStatus,
 };
 use crate::packages::{Elevation, PlanRunOptions};
 use crate::runner::Stream;
@@ -53,6 +54,7 @@ pub struct SetupReport {
     pub used_setup_ui: bool,
     pub facades: bool,
     pub patched: bool,
+    pub native_images: bool,
     pub pluginloader: bool,
     pub webview2: bool,
     pub url_handler: bool,
@@ -172,7 +174,7 @@ where
         opts.dry_run,
     );
 
-    run_extras(opts, &mut report, &mut outcome)?;
+    run_extras(opts, &mut report, &mut outcome, true)?;
     finish(opts, &mut report, &outcome);
     Ok(outcome)
 }
@@ -224,7 +226,7 @@ where
         opts.dry_run,
     );
 
-    run_extras(opts, &mut report, &mut outcome)?;
+    run_extras(opts, &mut report, &mut outcome, true)?;
     finish(opts, &mut report, &outcome);
     Ok(outcome)
 }
@@ -258,7 +260,7 @@ where
     }
 
     apply_backend(opts, &mut report, &mut outcome);
-    run_extras(opts, &mut report, &mut outcome)?;
+    run_extras(opts, &mut report, &mut outcome, false)?;
 
     if opts.opencl
         && let Ok(os) = OsRelease::detect_with_override(opts.distro_override.as_deref())
@@ -488,10 +490,12 @@ fn apply_backend(opts: &SetupOptions, report: &mut Report<'_>, outcome: &mut Set
     }
 }
 
+/// `precompile`: Affinity changed, so its native images need building.
 fn run_extras(
     opts: &SetupOptions,
     report: &mut Report<'_>,
     outcome: &mut SetupReport,
+    precompile: bool,
 ) -> Result<()> {
     let facades = extras::install_facades(&opts.prefix, opts.dry_run, CHILD_LOG, |stream, line| {
         report.line(stream, line)
@@ -530,6 +534,13 @@ fn run_extras(
                 outcome.failures.push(format!("patch: {error}"));
             }
         }
+    }
+
+    if precompile {
+        let images = extras::precompile(&opts.prefix, opts.dry_run, CHILD_LOG, |stream, line| {
+            report.line(stream, line)
+        });
+        outcome.native_images = record(report, outcome, STEP_NATIVE_IMAGES, images, opts);
     }
 
     let loader =
@@ -677,6 +688,7 @@ mod tests {
         assert!(text.contains("Affinity-x64.exe"));
         assert!(text.contains("WinRT facades"));
         assert!(text.contains("OnMainWindowLoaded"));
+        assert!(text.contains("ngen.exe install"));
         assert!(text.contains("AffinityPluginLoader"));
         assert!(text.contains("settings"));
         assert!(text.contains("WebView2"));
