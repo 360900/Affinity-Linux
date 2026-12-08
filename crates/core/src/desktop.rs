@@ -80,6 +80,7 @@ where
         report.info("affinity:// handler skipped until facades and WinMetadata are present");
     }
     if !opts.dry_run {
+        remove_wine_entries(&opts.prefix, &mut report)?;
         refresh_databases(&mut report);
     }
 
@@ -224,10 +225,6 @@ fn register_url_handler(
         report.warn("xdg-mime is missing; cannot make the affinity:// handler the default");
     }
 
-    let wine_entry = applications.join("wine-protocol-affinity.desktop");
-    if wine_entry.symlink_metadata().is_ok() {
-        let _ = fs::remove_file(wine_entry);
-    }
     Ok(registered)
 }
 
@@ -239,6 +236,81 @@ fn install_mime_types(dry_run: bool, report: &mut Report<'_>) -> Result<()> {
     }
     fs::create_dir_all(path.parent().context("no mime/packages parent")?)?;
     fs::write(&path, MIME_INFO).with_context(|| format!("writing {}", path.display()))
+}
+
+/// winemenubuilder's entries for this prefix: menu items, file types and
+/// protocols that bypass our launcher and duplicate our own.
+pub(crate) fn remove_wine_entries(prefix: &Path, report: &mut Report<'_>) -> Result<()> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(home_dir()?.join(".config"));
+    let removed = clean_wine_entries(prefix, &data_home()?, &config);
+    if removed > 0 {
+        report.info(format!(
+            "removed {removed} menu entries Wine made for this prefix"
+        ));
+    }
+    Ok(())
+}
+
+fn clean_wine_entries(prefix: &Path, data: &Path, config: &Path) -> usize {
+    let applications = data.join("applications");
+    let needle = format!("WINEPREFIX={} ", prefix.display());
+    let ours = |path: &Path| {
+        fs::read_to_string(path).is_ok_and(|text| text.replace('"', "").contains(&needle))
+    };
+    let mut removed = 0;
+    for entry in fs::read_dir(&applications).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".desktop") else {
+            continue;
+        };
+        if !(stem.starts_with("wine-extension-") || stem.starts_with("wine-protocol-"))
+            || !ours(&entry.path())
+            || fs::remove_file(entry.path()).is_err()
+        {
+            continue;
+        }
+        removed += 1;
+        // Wine names an extension's type file and handler after the extension alone.
+        if let Some(ext) = stem.strip_prefix("wine-extension-") {
+            let _ = fs::remove_file(data.join(format!("mime/packages/x-wine-extension-{ext}.xml")));
+        }
+    }
+    let wine = applications.join("wine");
+    let menus = config.join("menus/applications-merged");
+    removed += remove_menu_entries(&wine, &wine, &menus, &ours);
+    let _ = fs::remove_dir(&wine);
+    removed
+}
+
+/// Removes our `.desktop` files under `dir`, their `.menu` files and folders
+/// left empty.
+fn remove_menu_entries(
+    root: &Path,
+    dir: &Path,
+    menus: &Path,
+    ours: &impl Fn(&Path) -> bool,
+) -> usize {
+    let mut removed = 0;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            removed += remove_menu_entries(root, &path, menus, ours);
+            let _ = fs::remove_dir(&path);
+        } else if path.extension().is_some_and(|ext| ext == "desktop")
+            && ours(&path)
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+            if let Ok(relative) = path.with_extension("menu").strip_prefix(root) {
+                let name = relative.to_string_lossy().replace('/', "-");
+                let _ = fs::remove_file(menus.join(format!("wine-{name}")));
+            }
+        }
+    }
+    removed
 }
 
 /// Rebuilds the user's desktop entry and MIME caches.
@@ -508,6 +580,45 @@ mod tests {
         let entry = desktop_contents(Path::new("/p"), "affinity-linux launch");
         assert!(entry.contains("Exec=affinity-linux launch %f\n"));
         assert!(entry.contains(&format!("MimeType={};\n", MIME_TYPES.join(";"))));
+    }
+
+    #[test]
+    fn removes_only_wine_entries_for_this_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, config) = (dir.path().join("data"), dir.path().join("config"));
+        let apps = data.join("applications");
+        let programs = apps.join("wine/Programs");
+        let menus = config.join("menus/applications-merged");
+        let packages = data.join("mime/packages");
+        for path in [&programs, &menus, &packages] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let ours = "Exec=env \"WINEPREFIX=/home/u/.AffinityLinux\" wine start %f\n";
+        let other = "Exec=env WINEPREFIX=\"/home/u/.AffinityLinux2\" wine start %f\n";
+        fs::write(apps.join("wine-extension-af.desktop"), ours).unwrap();
+        fs::write(packages.join("x-wine-extension-af.xml"), "").unwrap();
+        fs::write(apps.join("wine-protocol-affinity.desktop"), ours).unwrap();
+        fs::write(apps.join("wine-extension-flp.desktop"), other).unwrap();
+        fs::write(packages.join("x-wine-extension-flp.xml"), "").unwrap();
+        fs::write(apps.join("Affinity.desktop"), ours).unwrap();
+        fs::write(programs.join("Affinity.desktop"), ours).unwrap();
+        fs::write(menus.join("wine-Programs-Affinity.menu"), "").unwrap();
+        fs::create_dir_all(programs.join("FL")).unwrap();
+        fs::write(programs.join("FL/FL.desktop"), other).unwrap();
+
+        let prefix = Path::new("/home/u/.AffinityLinux");
+        assert_eq!(clean_wine_entries(prefix, &data, &config), 3);
+        assert!(!apps.join("wine-extension-af.desktop").exists());
+        assert!(!packages.join("x-wine-extension-af.xml").exists());
+        assert!(!menus.join("wine-Programs-Affinity.menu").exists());
+        assert!(apps.join("Affinity.desktop").exists());
+        assert!(apps.join("wine-extension-flp.desktop").exists());
+        assert!(packages.join("x-wine-extension-flp.xml").exists());
+        assert!(programs.join("FL/FL.desktop").exists());
+        fs::remove_dir_all(programs.join("FL")).unwrap();
+        fs::write(apps.join("wine-extension-flp.desktop"), ours).unwrap();
+        assert_eq!(clean_wine_entries(prefix, &data, &config), 1);
+        assert!(!apps.join("wine").exists());
     }
 
     #[test]

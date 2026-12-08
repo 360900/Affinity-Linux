@@ -171,6 +171,9 @@ where
         }
     }
 
+    if !opts.dry_run {
+        disable_menu_builder(prefix, &mut report);
+    }
     let failed_components = install_components(prefix, opts.dry_run, &mut report)?;
     configure_prefix(prefix, opts.dry_run, &mut report)?;
     if let Some(dpi) = opts.dpi {
@@ -741,36 +744,46 @@ pub(crate) fn apply_opencl_guard(prefix: &Path, report: &mut Report) {
         return;
     };
     let guard = opencl_hangs(&tag);
-    let user_reg = fs::read_to_string(prefix.join("user.reg")).unwrap_or_default();
-    let disabled =
-        reg_value(&user_reg, "Software\\\\Wine\\\\DllOverrides", "opencl") == Some("\"\"");
-    let args: &[&str] = match (guard, disabled) {
-        (true, false) => &[
-            "add",
-            "HKCU\\Software\\Wine\\DllOverrides",
-            "/v",
-            "opencl",
-            "/d",
-            "",
-            "/f",
-        ],
-        (false, true) => &[
-            "delete",
-            "HKCU\\Software\\Wine\\DllOverrides",
-            "/v",
-            "opencl",
-            "/f",
-        ],
-        _ => return,
-    };
+    if dll_disabled(prefix, "opencl") == guard {
+        return;
+    }
     report.info(if guard {
         format!("disabling OpenCL in the prefix: Affinity hangs at startup with it on Wine {tag}")
     } else {
         format!("re-enabling OpenCL in the prefix for Wine {tag}")
     });
+    disable_dll(prefix, report, "opencl", guard);
+}
+
+/// winemenubuilder turns everything installed in the prefix into menu entries
+/// and file types that bypass our launcher.
+pub(crate) fn disable_menu_builder(prefix: &Path, report: &mut Report) {
+    if !dll_disabled(prefix, "winemenubuilder.exe") {
+        disable_dll(prefix, report, "winemenubuilder.exe", true);
+    }
+}
+
+fn dll_disabled(prefix: &Path, dll: &str) -> bool {
+    let user_reg = fs::read_to_string(prefix.join("user.reg")).unwrap_or_default();
+    reg_value(&user_reg, "Software\\\\Wine\\\\DllOverrides", dll) == Some("\"\"")
+}
+
+/// Adds or removes an empty (disabled) DLL override.
+fn disable_dll(prefix: &Path, report: &mut Report, dll: &str, disable: bool) {
+    let key = "HKCU\\Software\\Wine\\DllOverrides";
     let wine_dir = prefix.join(WINE_DIR_NAME);
     let mut cmd = Command::new(wine_dir.join("bin/wine"));
-    cmd.arg("reg").args(args);
+    cmd.args([
+        "reg",
+        if disable { "add" } else { "delete" },
+        key,
+        "/v",
+        dll,
+    ]);
+    if disable {
+        cmd.args(["/d", ""]);
+    }
+    cmd.arg("/f");
     let mut run_opts = stream_opts(Some(Duration::from_secs(120)));
     run_opts.envs = wine_env(prefix, &wine_dir, "-all");
     let _ = run_logged(report, cmd, run_opts);

@@ -83,6 +83,9 @@ where
             Err(error) => report.warn(format!("could not remove {}: {error}", path.display())),
         }
     }
+    if let Err(error) = desktop::remove_wine_entries(&opts.prefix, &mut report) {
+        report.warn(format!("could not remove Wine's menu entries: {error:#}"));
+    }
     desktop::refresh_databases(&mut report);
 
     if opts.prefix.exists() {

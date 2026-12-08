@@ -601,6 +601,7 @@ fn finish(opts: &SetupOptions, report: &mut Report<'_>, outcome: &SetupReport) {
         return;
     }
     wine::apply_opencl_guard(&opts.prefix, report);
+    wine::disable_menu_builder(&opts.prefix, report);
     // Wine services, the .NET compile service and Edge Update outlive the run.
     wine::kill_prefix(
         &opts.prefix,
