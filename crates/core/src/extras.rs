@@ -1,4 +1,4 @@
-//! Post-install extras: WinRT facades, PluginLoader, settings seed, WebView2.
+//! Post-install extras: WinRT facades, PluginLoader, WebView2.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,6 @@ const FACADES: [(&str, &str); 2] = [
     ),
 ];
 
-const SETTINGS_ZIP: &str = "https://github.com/seapear/AffinityOnLinux/archive/refs/heads/main.zip";
 const PLUGIN_RELEASE_API: &str =
     "https://api.github.com/repos/noahc3/AffinityPluginLoader/releases/latest";
 const WEBVIEW2_URL: &str = "https://github.com/ryzendew/AffinityOnLinux/releases/download/10.4-Wine-Affinity/MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
@@ -220,73 +219,6 @@ where
     Ok(true)
 }
 
-pub fn seed_settings<F>(
-    prefix: &Path,
-    dry_run: bool,
-    log_path: Option<PathBuf>,
-    on_line: F,
-) -> Result<bool>
-where
-    F: FnMut(Stream, &str),
-{
-    let mut sink = on_line;
-    let mut report = Report::new(log_path, &mut sink);
-    let user = windows_user(prefix);
-    let target = prefix
-        .join("drive_c/users")
-        .join(&user)
-        .join("AppData/Roaming/Affinity/Affinity/3.0/Settings");
-    report.info(format!("Affinity settings seed for user {user}"));
-
-    if dry_run {
-        report.info(format!(
-            "    curl -fL -o <temp>/settings.zip {SETTINGS_ZIP} && 7z x -y -o<temp> <temp>/settings.zip"
-        ));
-        report.info(format!(
-            "    cp -a <temp>/AffinityOnLinux-main/Auxiliary/Settings/Affinity/3.0/Settings {}",
-            target.display()
-        ));
-        return Ok(true);
-    }
-
-    let temp = prefix.join(format!(".temp-settings-{}", now_epoch()));
-    let _ = fs::remove_dir_all(&temp);
-    fs::create_dir_all(&temp)?;
-    let zip = temp.join("settings.zip");
-    http::download(&mut report, SETTINGS_ZIP, &zip, Duration::from_secs(300))?;
-    let mut cmd = Command::new("7z");
-    cmd.args(["x", "-y"]).arg(seven_zip_out(&temp)).arg(&zip);
-    let result = run(&mut report, cmd, &[], Duration::from_secs(300))?;
-    if !result.success() {
-        let _ = fs::remove_dir_all(&temp);
-        bail!("could not extract the settings archive");
-    }
-
-    let source = fs::read_dir(&temp)?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.is_dir()
-                && path
-                    .join("Auxiliary/Settings/Affinity/3.0/Settings")
-                    .is_dir()
-        })
-        .map(|path| path.join("Auxiliary/Settings/Affinity/3.0/Settings"));
-    let Some(source) = source else {
-        let _ = fs::remove_dir_all(&temp);
-        bail!("the settings archive did not contain Auxiliary/Settings/Affinity/3.0/Settings");
-    };
-
-    if target.exists() {
-        fs::remove_dir_all(&target)?;
-    }
-    fs::create_dir_all(target.parent().unwrap())?;
-    copy_tree(&source, &target)?;
-    let _ = fs::remove_dir_all(&temp);
-    report.info(format!("settings copied to {}", target.display()));
-    Ok(true)
-}
-
 pub fn install_webview2<F>(
     prefix: &Path,
     dry_run: bool,
@@ -426,30 +358,6 @@ pub(crate) fn fetch_webview2(
     )
 }
 
-fn windows_user(prefix: &Path) -> String {
-    let users = prefix.join("drive_c/users");
-    fs::read_dir(&users)
-        .map(|entries| {
-            let mut names: Vec<String> = entries
-                .flatten()
-                .filter(|entry| entry.path().is_dir())
-                .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
-                .filter(|name| {
-                    !matches!(
-                        name.as_str(),
-                        "Public" | "Default" | "All Users" | "Default User"
-                    )
-                })
-                .collect();
-            names.sort();
-            names
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| "Public".to_string())
-        })
-        .unwrap_or_else(|_| "Public".to_string())
-}
-
 fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     for entry in fs::read_dir(source)? {
@@ -505,16 +413,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_user_skips_system_accounts() {
-        let dir = tempfile::tempdir().unwrap();
-        let users = dir.path().join("drive_c/users");
-        for name in ["Public", "Default", "tarik"] {
-            fs::create_dir_all(users.join(name)).unwrap();
-        }
-        assert_eq!(windows_user(dir.path()), "tarik");
-    }
-
-    #[test]
     fn dry_runs_have_no_side_effects() {
         let dir = tempfile::tempdir().unwrap();
         let mut lines = Vec::new();
@@ -527,6 +425,5 @@ mod tests {
         assert!(!dir.path().join("WebView2Installer.exe").exists());
 
         assert!(install_plugin_loader(dir.path(), true, None, |_, _| {}).unwrap());
-        assert!(seed_settings(dir.path(), true, None, |_, _| {}).unwrap());
     }
 }

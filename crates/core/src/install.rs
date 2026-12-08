@@ -17,8 +17,7 @@ use crate::distro::OsRelease;
 use crate::journal::Report;
 use crate::manifest::{
     Manifest, STEP_BACKENDS, STEP_DEPS, STEP_DESKTOP, STEP_FACADES, STEP_INSTALLER, STEP_PATCH,
-    STEP_PLUGINLOADER, STEP_PREFIX, STEP_SETTINGS, STEP_WEBVIEW2, STEP_WINE, STEP_WINETRICKS,
-    StepStatus,
+    STEP_PLUGINLOADER, STEP_PREFIX, STEP_WEBVIEW2, STEP_WINE, STEP_WINETRICKS, StepStatus,
 };
 use crate::packages::{Elevation, PlanRunOptions};
 use crate::runner::Stream;
@@ -55,7 +54,6 @@ pub struct SetupReport {
     pub facades: bool,
     pub patched: bool,
     pub pluginloader: bool,
-    pub settings: bool,
     pub webview2: bool,
     pub url_handler: bool,
     pub failures: Vec<String>,
@@ -564,11 +562,6 @@ fn run_extras(
             outcome.failures.push(format!("desktop: {error}"));
         }
     }
-
-    let settings = extras::seed_settings(&opts.prefix, opts.dry_run, CHILD_LOG, |stream, line| {
-        report.line(stream, line)
-    });
-    outcome.settings = record(report, outcome, STEP_SETTINGS, settings, opts);
 
     let webview2 =
         extras::install_webview2(&opts.prefix, opts.dry_run, CHILD_LOG, |stream, line| {
