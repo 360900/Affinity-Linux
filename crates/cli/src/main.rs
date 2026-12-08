@@ -67,7 +67,7 @@ enum Command {
         /// Do not ask for confirmation
         #[arg(long)]
         yes: bool,
-        /// Wine build to install (11.21 or 11.20)
+        /// Wine build to install (11.22 or 11.21)
         #[arg(long)]
         version: Option<String>,
         /// Prefix override; does not change the saved config

@@ -20,20 +20,20 @@ use crate::runner::{self, RunOptions, RunResult, Stream};
 use crate::{WINE_DIR_NAME, app_exe, deps};
 
 const DARK_THEME: &str = include_str!("../assets/wine-dark-theme.reg");
-pub const WINE_VERSION: &str = "11.21";
-pub const WINE_FALLBACK_VERSION: &str = "11.20";
+pub const WINE_VERSION: &str = "11.22";
+pub const WINE_FALLBACK_VERSION: &str = "11.21";
 /// jfacemyer/Affinity-on-Linux-Wine-Builder releases with the Affinity patch set,
 /// pinned by content so a rebuilt release never installs untested.
 const BUILDS: [(&str, &str, &str); 2] = [
     (
         WINE_VERSION,
-        "11.21-r6",
-        "4f74e8676b4f40d4e4fc24e610187c2a6bb16a135b9cf538edf1b4f5de9523e3",
+        "11.22-r4",
+        "9fb2dd34af92243be35b55ff787ef08ebd28ab8e151da2ff1428e55924077c03",
     ),
     (
         WINE_FALLBACK_VERSION,
-        "11.20-r8",
-        "e582d4897781dcb5a4631c81c82b54205b294eb66f74eb17c07e39b3d3fd5675",
+        "11.21-r6",
+        "4f74e8676b4f40d4e4fc24e610187c2a6bb16a135b9cf538edf1b4f5de9523e3",
     ),
 ];
 const BUILD_PREFIX: &str = "ElementalWarrior-wine-";
@@ -1070,11 +1070,11 @@ mod tests {
     #[test]
     fn releases_are_pinned_builds() {
         let latest = release_for(WINE_VERSION).unwrap();
-        assert_eq!(latest.tag, "11.21-r6");
-        assert_eq!(latest.cache_name(), "ElementalWarrior-wine-11.21-r6.tar.xz");
-        assert_eq!(latest.dir_name(), "ElementalWarrior-wine-11.21-r6");
+        assert_eq!(latest.tag, "11.22-r4");
+        assert_eq!(latest.cache_name(), "ElementalWarrior-wine-11.22-r4.tar.xz");
+        assert_eq!(latest.dir_name(), "ElementalWarrior-wine-11.22-r4");
         assert!(latest.url().ends_with(
-            "jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/11.21-r6/ElementalWarrior-wine-11.21.tar.xz"
+            "jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/11.22-r4/ElementalWarrior-wine-11.22.tar.xz"
         ));
         assert!(BUILDS.iter().all(|build| build.2.len() == 64));
         assert!(release_for("11.19").is_err());
@@ -1089,10 +1089,10 @@ mod tests {
         let report = setup(&options(&prefix), |_, line| lines.push(line.to_string())).unwrap();
 
         assert!(!prefix.exists());
-        assert_eq!(report.wine_version.as_deref(), Some("11.21-r6"));
+        assert_eq!(report.wine_version.as_deref(), Some("11.22-r4"));
         let text = lines.join("\n");
-        assert!(text.contains("ElementalWarrior-wine-11.21-r6.tar.xz"));
-        assert!(text.contains("fallback: Wine 11.20-r8"));
+        assert!(text.contains("ElementalWarrior-wine-11.22-r4.tar.xz"));
+        assert!(text.contains("fallback: Wine 11.21-r6"));
         assert!(text.contains("wineboot"));
         assert!(text.contains("dotnet48"));
         assert!(text.contains("corefonts"));
@@ -1114,10 +1114,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fake_build(dir.path(), "ElementalWarrior-wine-11.19");
         assert_eq!(installed_build(dir.path()).as_deref(), Some("11.19"));
-        fake_build(dir.path(), "ElementalWarrior-wine-11.21-r6");
-        assert_eq!(installed_build(dir.path()).as_deref(), Some("11.21-r6"));
-        assert!(find_wine_dir(dir.path(), "11.21").is_some());
-        assert!(find_wine_dir(dir.path(), "11.20").is_none());
+        fake_build(dir.path(), "ElementalWarrior-wine-11.22-r4");
+        assert_eq!(installed_build(dir.path()).as_deref(), Some("11.22-r4"));
+        assert!(find_wine_dir(dir.path(), "11.22").is_some());
+        assert!(find_wine_dir(dir.path(), "11.21").is_none());
     }
 
     #[test]
@@ -1131,20 +1131,20 @@ mod tests {
             ensure_wine(prefix, None, true, &mut report).unwrap()
         };
         assert_eq!(
+            chosen("ElementalWarrior-wine-11.22-r4"),
+            ("11.22-r4".into(), false)
+        );
+        assert_eq!(
             chosen("ElementalWarrior-wine-11.21-r6"),
             ("11.21-r6".into(), false)
         );
         assert_eq!(
-            chosen("ElementalWarrior-wine-11.20-r8"),
-            ("11.20-r8".into(), false)
-        );
-        assert_eq!(
-            chosen("ElementalWarrior-wine-11.20-r4"),
-            ("11.20-r8".into(), true)
+            chosen("ElementalWarrior-wine-11.21-r4"),
+            ("11.21-r6".into(), true)
         );
         assert_eq!(
             chosen("ElementalWarrior-wine-11.19"),
-            ("11.21-r6".into(), true)
+            ("11.22-r4".into(), true)
         );
     }
 

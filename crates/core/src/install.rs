@@ -692,7 +692,7 @@ mod tests {
         let mut lines = Vec::new();
         let report = install(&options(&prefix), |_, line| lines.push(line.to_string())).unwrap();
         let text = lines.join("\n");
-        assert!(text.contains("ElementalWarrior-wine-11.21-r6.tar.xz"));
+        assert!(text.contains("ElementalWarrior-wine-11.22-r4.tar.xz"));
         assert!(text.contains("Affinity-x64.exe"));
         assert!(text.contains("WinRT facades"));
         assert!(text.contains("Windows.winmd"));
