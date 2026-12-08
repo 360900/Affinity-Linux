@@ -10,6 +10,8 @@ pub struct OsRelease {
     pub id_like: Vec<String>,
     pub version_id: Option<String>,
     pub pretty_name: Option<String>,
+    /// The Ubuntu release a derivative builds on.
+    pub ubuntu_codename: Option<String>,
 }
 
 impl OsRelease {
@@ -32,6 +34,7 @@ impl OsRelease {
             id_like: Vec::new(),
             version_id: None,
             pretty_name: Some(value.trim().to_string()),
+            ubuntu_codename: None,
         }
     }
 
@@ -64,6 +67,10 @@ impl OsRelease {
                 }
                 "VERSION_ID" => os.version_id = Some(value),
                 "PRETTY_NAME" => os.pretty_name = Some(value),
+                // Ends up in a root shell command.
+                "UBUNTU_CODENAME" if value.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+                    os.ubuntu_codename = Some(value.to_ascii_lowercase()).filter(|v| !v.is_empty())
+                }
                 _ => {}
             }
         }
@@ -101,7 +108,8 @@ impl OsRelease {
             "pop",
             "zorin",
             "elementary",
-        ]) {
+        ]) || self.ubuntu_codename.is_some()
+        {
             Family::Ubuntu
         } else if matched(&["debian"]) {
             Family::Debian
@@ -221,6 +229,15 @@ mod tests {
     #[test]
     fn other_families() {
         assert_eq!(family_of("ID=debian\n"), Family::Debian);
+        // Respins that only name their Ubuntu base, like AnduinOS.
+        assert_eq!(
+            family_of("ID=anduinos\nID_LIKE=debian\nUBUNTU_CODENAME=plucky\n"),
+            Family::Ubuntu
+        );
+        assert_eq!(
+            family_of("ID=x\nID_LIKE=debian\nUBUNTU_CODENAME=\"a;b\"\n"),
+            Family::Debian
+        );
         assert_eq!(family_of("ID=fedora\n"), Family::Fedora);
         assert_eq!(
             family_of("ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n"),

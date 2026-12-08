@@ -147,8 +147,6 @@ fn pacman_install(op: &str, packages: &str) -> String {
 
 fn ubuntu_plan(os: &OsRelease) -> (String, Vec<PackageStep>) {
     let id = os.id.to_ascii_lowercase();
-    let (major, minor) = version_tuple(os);
-
     match id.as_str() {
         "pika" | "pikaos" => {
             let mut steps = Vec::new();
@@ -163,43 +161,21 @@ fn ubuntu_plan(os: &OsRelease) -> (String, Vec<PackageStep>) {
             ));
             ("pikaos-winehq-forky".to_string(), steps)
         }
-        "linuxmint" | "mint" => {
-            let (codename, sources) = if major >= 22 {
-                ("noble", "ubuntu/dists/noble/winehq-noble.sources")
-            } else {
-                ("jammy", "ubuntu/dists/jammy/winehq-jammy.sources")
-            };
-            let mut steps = Vec::new();
-            add_winehq_repo(&mut steps, sources);
-            steps.push(winehq_install_step(true));
-            (format!("mint-{major}-winehq-{codename}"), steps)
-        }
-        "zorin" => {
-            let (codename, sources) = if major >= 18 {
-                ("noble", "ubuntu/dists/noble/winehq-noble.sources")
-            } else {
-                ("jammy", "ubuntu/dists/jammy/winehq-jammy.sources")
-            };
-            let mut steps = Vec::new();
-            add_winehq_repo(&mut steps, sources);
-            steps.push(winehq_install_step(true));
-            (format!("zorin-{major}-winehq-{codename}"), steps)
-        }
-        "pop" => {
-            let mut steps = Vec::new();
-            add_winehq_repo(&mut steps, "ubuntu/dists/jammy/winehq-jammy.sources");
-            steps.push(winehq_install_step(true));
-            ("pop-winehq-jammy".to_string(), steps)
+        "ubuntu" if version_tuple(os) >= (24, 4) => {
+            let (major, minor) = version_tuple(os);
+            ubuntu_official_plan(major, minor)
         }
         _ => {
-            if (major, minor) >= (24, 4) {
-                ubuntu_official_plan(major, minor)
-            } else {
-                let mut steps = Vec::new();
-                add_winehq_repo(&mut steps, "ubuntu/dists/jammy/winehq-jammy.sources");
-                steps.push(winehq_install_step(true));
-                ("ubuntu-winehq-jammy".to_string(), steps)
-            }
+            // Derivatives number their own releases; UBUNTU_CODENAME names
+            // the Ubuntu release they build on.
+            let codename = os.ubuntu_codename.as_deref().unwrap_or("jammy");
+            let mut steps = Vec::new();
+            add_winehq_repo(
+                &mut steps,
+                &format!("ubuntu/dists/{codename}/winehq-{codename}.sources"),
+            );
+            steps.push(winehq_install_step(true));
+            (format!("{id}-winehq-{codename}"), steps)
         }
     }
 }
@@ -716,16 +692,35 @@ mod tests {
     }
 
     #[test]
-    fn mint_zorin_and_pop_use_winehq_repos() {
-        let mint = plan_for("ID=linuxmint\nVERSION_ID=\"22\"\nID_LIKE=\"ubuntu debian\"\n");
-        assert_eq!(mint.flavor, "mint-22-winehq-noble");
-        assert!(scripts(&mint).contains("winehq-noble.sources"));
-
-        let zorin = plan_for("ID=zorin\nVERSION_ID=\"17\"\nID_LIKE=ubuntu\n");
-        assert_eq!(zorin.flavor, "zorin-17-winehq-jammy");
-
-        let pop = plan_for("ID=pop\nVERSION_ID=\"22.04\"\nID_LIKE=\"ubuntu debian\"\n");
-        assert_eq!(pop.flavor, "pop-winehq-jammy");
+    fn derivatives_use_winehq_for_their_ubuntu_base() {
+        for (os_release, flavor) in [
+            (
+                "ID=linuxmint\nVERSION_ID=\"22\"\nID_LIKE=\"ubuntu debian\"\nUBUNTU_CODENAME=noble\n",
+                "linuxmint-winehq-noble",
+            ),
+            (
+                "ID=zorin\nVERSION_ID=\"17\"\nID_LIKE=ubuntu\nUBUNTU_CODENAME=jammy\n",
+                "zorin-winehq-jammy",
+            ),
+            (
+                "ID=pop\nVERSION_ID=\"24.04\"\nID_LIKE=\"ubuntu debian\"\nUBUNTU_CODENAME=noble\n",
+                "pop-winehq-noble",
+            ),
+            (
+                "ID=elementary\nVERSION_ID=\"8\"\nID_LIKE=ubuntu\nUBUNTU_CODENAME=noble\n",
+                "elementary-winehq-noble",
+            ),
+            (
+                "ID=anduinos\nVERSION_ID=\"1.3.6\"\nID_LIKE=debian\nUBUNTU_CODENAME=plucky\n",
+                "anduinos-winehq-plucky",
+            ),
+            ("ID=pop\nID_LIKE=\"ubuntu debian\"\n", "pop-winehq-jammy"),
+        ] {
+            let plan = plan_for(os_release);
+            assert_eq!(plan.flavor, flavor);
+            let codename = flavor.rsplit('-').next().unwrap();
+            assert!(scripts(&plan).contains(&format!("winehq-{codename}.sources")));
+        }
     }
 
     #[test]
