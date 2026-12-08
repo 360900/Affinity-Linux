@@ -83,7 +83,7 @@ where
     install_mime_types(opts.dry_run, &mut report)?;
 
     let mut url_handler = false;
-    if can_register_url_handler(&opts.prefix) {
+    if winrt_ready(&opts.prefix) {
         url_handler = register_url_handler(&applications, &exec, opts.dry_run, &mut report)?;
     } else {
         report.info("affinity:// handler skipped until facades and WinMetadata are present");
@@ -389,7 +389,8 @@ fn fix_protocol_registry(opts: &DesktopOptions, report: &mut Report<'_>) -> Resu
     Ok(())
 }
 
-fn can_register_url_handler(prefix: &Path) -> bool {
+/// Affinity's WinRT calls (sign-in callback, launch arguments) resolve.
+pub(crate) fn winrt_ready(prefix: &Path) -> bool {
     let gac = prefix.join("drive_c/windows/Microsoft.NET/assembly/GAC_MSIL");
     let facades = GAC_FACADES.iter().all(|name| {
         gac.join(name)
@@ -556,9 +557,9 @@ mod tests {
     }
 
     #[test]
-    fn handler_requires_facades_and_winmetadata() {
+    fn winrt_requires_facades_and_winmetadata() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!can_register_url_handler(dir.path()));
+        assert!(!winrt_ready(dir.path()));
         let gac = dir
             .path()
             .join("drive_c/windows/Microsoft.NET/assembly/GAC_MSIL");
@@ -567,7 +568,7 @@ mod tests {
             fs::create_dir_all(&folder).unwrap();
             fs::write(folder.join(format!("{name}.dll")), b"dll").unwrap();
         }
-        assert!(!can_register_url_handler(dir.path()));
+        assert!(!winrt_ready(dir.path()));
         fs::create_dir_all(dir.path().join("drive_c/windows/system32/winmetadata")).unwrap();
         fs::write(
             dir.path()
@@ -575,7 +576,7 @@ mod tests {
             b"md",
         )
         .unwrap();
-        assert!(can_register_url_handler(dir.path()));
+        assert!(winrt_ready(dir.path()));
     }
 
     #[test]

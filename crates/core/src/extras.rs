@@ -15,7 +15,7 @@ use crate::http;
 use crate::journal::Report;
 use crate::manifest::now_epoch;
 use crate::runner::{self, RunOptions, RunResult, Stream};
-use crate::{WINE_DIR_NAME, app_exe, seven_zip_out, wine};
+use crate::{WINE_DIR_NAME, app_exe, desktop, seven_zip_out, wine};
 
 const DOTNET48_URL: &str = "https://download.visualstudio.microsoft.com/download/pr/7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/ndp48-x86-x64-allos-enu.exe";
 const DOTNET48_SHA256: &str = "95889d6de3f2070c07790ad6cf2000d33d9a1bdfc6a381725ab82ab1c314fd53";
@@ -303,7 +303,7 @@ where
                 "    curl -fLO {PLUGIN_RELEASE}/{name}  # SHA-256 {sha256}"
             ));
         }
-        report.info("    extract both into the app directory, set bezier_split_guard = false");
+        report.info("    extract both into the app directory, turn off redundant WineFix patches");
         return Ok(true);
     }
 
@@ -331,7 +331,7 @@ where
         }
         copy_tree(&out, &app_dir)?;
     }
-    disable_bezier_split_guard(&app_dir)?;
+    configure_winefix(&app_dir, desktop::winrt_ready(prefix))?;
 
     let hook = app_dir.join("AffinityHook.exe");
     if !hook.exists() {
@@ -540,20 +540,36 @@ pub(crate) fn fetch_webview2(
     )
 }
 
-/// WineFix's bezier split guard hooks the fill triangulation in these Wine
-/// builds, so fills vanish and heavy files hang; the builds limit splitting
-/// themselves. WineFix keeps values it finds and fills in the rest.
-fn disable_bezier_split_guard(app_dir: &Path) -> Result<()> {
+/// Turns off WineFix patches these installs don't need. The bezier split
+/// guard hooks the fill triangulation in these Wine builds, so fills vanish
+/// and heavy files hang; the builds limit splitting themselves. With WinRT
+/// working, Affinity handles launch arguments itself, and the command-line
+/// open fix would load each one again as a document, failing on add-ons.
+/// WineFix keeps values it finds and fills in the rest.
+fn configure_winefix(app_dir: &Path, winrt: bool) -> Result<()> {
     let config = app_dir.join("apl/config/winefix.toml");
     let text = fs::read_to_string(&config).unwrap_or_default();
-    let mut lines: Vec<&str> = text
+    let settings = [
+        ("bezier_split_guard", false),
+        ("command_line_file_open", !winrt),
+    ];
+    let mut lines: Vec<String> = text
         .lines()
-        .filter(|line| !line.trim_start().starts_with("bezier_split_guard"))
+        .filter(|line| {
+            let key = line.split('=').next().unwrap_or_default().trim();
+            !settings.iter().any(|(name, _)| *name == key)
+        })
+        .map(str::to_string)
         .collect();
-    let setting = "bezier_split_guard = false";
-    match lines.iter().position(|line| line.trim() == "[patches]") {
-        Some(index) => lines.insert(index + 1, setting),
-        None => lines.extend(["[patches]", setting]),
+    let at = match lines.iter().position(|line| line.trim() == "[patches]") {
+        Some(index) => index + 1,
+        None => {
+            lines.push("[patches]".into());
+            lines.len()
+        }
+    };
+    for (offset, (name, value)) in settings.iter().enumerate() {
+        lines.insert(at + offset, format!("{name} = {value}"));
     }
     fs::create_dir_all(config.parent().context("winefix.toml has no parent")?)?;
     fs::write(&config, lines.join("\n") + "\n")
@@ -648,24 +664,24 @@ mod tests {
     }
 
     #[test]
-    fn bezier_split_guard_is_turned_off() {
+    fn redundant_winefix_patches_are_turned_off() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("apl/config/winefix.toml");
-        disable_bezier_split_guard(dir.path()).unwrap();
+        configure_winefix(dir.path(), true).unwrap();
         assert_eq!(
             fs::read_to_string(&config).unwrap(),
-            "[patches]\nbezier_split_guard = false\n"
+            "[patches]\nbezier_split_guard = false\ncommand_line_file_open = false\n"
         );
 
         fs::write(
             &config,
-            "[general]\nx = 1\r\n[patches]\r\nbezier_split_guard = true\r\ny = true\r\n",
+            "[general]\nx = 1\r\n[patches]\r\nbezier_split_guard = true\r\ncommand_line_file_open = false\r\ny = true\r\n",
         )
         .unwrap();
-        disable_bezier_split_guard(dir.path()).unwrap();
+        configure_winefix(dir.path(), false).unwrap();
         assert_eq!(
             fs::read_to_string(&config).unwrap(),
-            "[general]\nx = 1\n[patches]\nbezier_split_guard = false\ny = true\n"
+            "[general]\nx = 1\n[patches]\nbezier_split_guard = false\ncommand_line_file_open = true\ny = true\n"
         );
     }
 
