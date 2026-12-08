@@ -19,6 +19,7 @@ use crate::manifest::now_epoch;
 use crate::runner::{self, RunOptions, RunResult, Stream};
 use crate::{WINE_DIR_NAME, app_exe, deps};
 
+const DARK_THEME: &str = include_str!("../assets/wine-dark-theme.reg");
 pub const WINE_VERSION: &str = "11.21";
 pub const WINE_FALLBACK_VERSION: &str = "11.20";
 /// jfacemyer/Affinity-Wine-Builder releases with the Affinity patch set,
@@ -36,7 +37,6 @@ const BUILDS: [(&str, &str, &str); 2] = [
     ),
 ];
 const BUILD_PREFIX: &str = "ElementalWarrior-wine-";
-const THEME_URL: &str = "https://raw.githubusercontent.com/seapear/AffinityOnLinux/refs/heads/main/Auxiliary/Other/wine-dark-theme.reg";
 
 /// Order matters: .NET first, then fonts and runtimes.
 pub const WINETRICKS_COMPONENTS: &[&str] = &[
@@ -329,36 +329,25 @@ fn configure_prefix(prefix: &Path, dry_run: bool, report: &mut Report) -> Result
 
     report.info("applying the Wine dark theme");
     let theme_path = prefix.join("wine-dark-theme.reg");
+    let regedit = wine_dir.join("bin/regedit");
     if dry_run {
         report.info(format!(
-            "    curl -fL {THEME_URL} -o {}",
-            theme_path.display()
-        ));
-        report.info(format!(
             "    {} {}",
-            wine_dir.join("bin/regedit").display(),
+            regedit.display(),
             theme_path.display()
         ));
         return Ok(());
     }
-
-    if let Err(error) = http::download(report, THEME_URL, &theme_path, Duration::from_secs(120)) {
-        report.warn(format!("dark theme download failed: {error:#}"));
-        return Ok(());
-    }
-
-    let regedit = wine_dir.join("bin/regedit");
-    if regedit.is_file() {
-        let mut cmd = Command::new(&regedit);
-        cmd.arg(&theme_path);
-        let mut run_opts = stream_opts(Some(Duration::from_secs(120)));
-        run_opts.envs = wine_setup_env(prefix, &wine_dir);
-        let result = run_logged(report, cmd, run_opts)?;
-        if !result.success() {
-            report.warn("dark theme import failed; continuing");
-        }
-    }
+    fs::write(&theme_path, DARK_THEME)?;
+    let mut cmd = Command::new(&regedit);
+    cmd.arg(&theme_path);
+    let mut run_opts = stream_opts(Some(Duration::from_secs(120)));
+    run_opts.envs = wine_setup_env(prefix, &wine_dir);
+    let result = run_logged(report, cmd, run_opts);
     let _ = fs::remove_file(&theme_path);
+    if !result?.success() {
+        report.warn("dark theme import failed; continuing");
+    }
     Ok(())
 }
 

@@ -1,0 +1,43 @@
+Windows Registry Editor Version 5.00
+
+; Dark Win32 colors from the GUI's dark palette (ui/main.slint).
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\ThemeManager]
+"ThemeActive"="0"
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize]
+"AppsUseLightTheme"=dword:00000000
+"SystemUsesLightTheme"=dword:00000000
+
+[HKEY_CURRENT_USER\Control Panel\Colors]
+"ActiveBorder"="37 39 43"
+"ActiveTitle"="37 39 43"
+"AppWorkSpace"="37 39 43"
+"Background"="37 39 43"
+"ButtonAlternativeFace"="51 55 61"
+"ButtonDkShadow"="58 59 63"
+"ButtonFace"="37 39 43"
+"ButtonHilight"="58 59 63"
+"ButtonLight"="37 39 43"
+"ButtonShadow"="37 39 43"
+"ButtonText"="255 255 255"
+"GradientActiveTitle"="37 39 43"
+"GradientInactiveTitle"="37 39 43"
+"GrayText"="151 152 154"
+"Hilight"="95 173 255"
+"HilightText"="2 22 48"
+"HotTrackingColor"="102 179 255"
+"InactiveBorder"="37 39 43"
+"InactiveTitle"="37 39 43"
+"InactiveTitleText"="151 152 154"
+"InfoText"="255 255 255"
+"InfoWindow"="51 55 61"
+"Menu"="45 48 53"
+"MenuBar"="37 39 43"
+"MenuHilight"="95 173 255"
+"MenuText"="255 255 255"
+"Scrollbar"="48 50 54"
+"TitleText"="255 255 255"
+"Window"="45 48 53"
+"WindowFrame"="58 59 63"
+"WindowText"="255 255 255"
