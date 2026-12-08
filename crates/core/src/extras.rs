@@ -1,4 +1,5 @@
-//! Post-install extras: WinRT facades, PluginLoader, native images, WebView2.
+//! Post-install extras: WinRT facades and metadata, PluginLoader, native
+//! images, WebView2.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -153,6 +154,127 @@ where
     let _ = fs::remove_dir_all(&temp);
     report.info("WinRT facades installed into the GAC");
     Ok(true)
+}
+
+/// Microsoft's combined WinRT metadata (Windows SDK 10.0.26100.4948). Wine
+/// resolves WinRT namespaces against it, which lets Affinity open a document
+/// it is handed. The NuGet package is immutable, so a fixed byte range of it
+/// is the file's deflate stream; the CRC-32 and size complete a gzip trailer.
+const WINMD_PACKAGE: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.4948/microsoft.windows.sdk.cpp.10.0.26100.4948.nupkg";
+const WINMD_DEFLATE: (u64, u64) = (82_893_899, 84_859_836);
+const WINMD_TRAILER: [u8; 8] = [0x76, 0x2e, 0x6d, 0x9f, 0x00, 0x34, 0x70, 0x00];
+const WINMD_SHA256: &str = "64f0038c4392ab8933a8a963d4898d6a481e0bb8d64f79b6948cd0d5d89c469c";
+const WINMD: &str = "Windows.winmd";
+
+pub fn install_winmetadata<F>(
+    prefix: &Path,
+    dry_run: bool,
+    log_path: Option<PathBuf>,
+    on_line: F,
+) -> Result<bool>
+where
+    F: FnMut(Stream, &str),
+{
+    let mut sink = on_line;
+    let mut report = Report::new(log_path, &mut sink);
+    report.info("WinRT metadata (Windows.winmd)");
+    let (first, last) = WINMD_DEFLATE;
+    if dry_run {
+        report.info(format!(
+            "    curl -r {first}-{last} {WINMD_PACKAGE} | gzip -dc > system32/WinMetadata/{WINMD}"
+        ));
+        return Ok(true);
+    }
+    let system32 = prefix.join("drive_c/windows/system32");
+    if !system32.is_dir() {
+        report.warn("skipping WinRT metadata: the prefix has no system32");
+        return Ok(false);
+    }
+    let dir = winmetadata_dir(prefix).unwrap_or_else(|| system32.join("WinMetadata"));
+    let target = dir.join(WINMD);
+    if http::sha256_file(&target).ok().as_deref() != Some(WINMD_SHA256) {
+        let source = fetch_windows_winmd(&mut report)?;
+        fs::create_dir_all(&dir)?;
+        fs::copy(&source, &target).with_context(|| format!("copying {}", target.display()))?;
+    }
+    clear_shadowing_winmds(prefix, &mut report);
+    report.info("Windows.winmd installed");
+    Ok(true)
+}
+
+/// Wine's own per-namespace files shadow Windows.winmd: namespace lookup takes
+/// the first file it finds walking up a namespace. wineboot copies them back
+/// on every prefix update, so this runs after anything that can boot it.
+pub(crate) fn clear_shadowing_winmds(prefix: &Path, report: &mut Report<'_>) {
+    let Some(dir) = winmetadata_dir(prefix).filter(|dir| dir.join(WINMD).is_file()) else {
+        return;
+    };
+    let aside = dir.join(".wine-shadowed");
+    let moved = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("winmd"))
+                && !path.ends_with(WINMD)
+        })
+        .filter(|path| {
+            fs::create_dir_all(&aside).is_ok()
+                && path
+                    .file_name()
+                    .is_some_and(|name| fs::rename(path, aside.join(name)).is_ok())
+        })
+        .count();
+    if moved > 0 {
+        report.info(format!(
+            "moved {moved} shadowing Wine metadata file(s) to {}",
+            aside.display()
+        ));
+    }
+}
+
+/// `system32/WinMetadata`, whatever case Wine created it in.
+fn winmetadata_dir(prefix: &Path) -> Option<PathBuf> {
+    fs::read_dir(prefix.join("drive_c/windows/system32"))
+        .ok()?
+        .flatten()
+        .find(|entry| entry.file_name().eq_ignore_ascii_case("winmetadata"))
+        .map(|entry| entry.path())
+}
+
+fn fetch_windows_winmd(report: &mut Report<'_>) -> Result<PathBuf> {
+    let cached = http::cache_dir()?.join("Windows-10.0.26100.4948.winmd");
+    if http::sha256_file(&cached).ok().as_deref() == Some(WINMD_SHA256) {
+        return Ok(cached);
+    }
+    if which("gzip").is_none() {
+        bail!("gzip is required to unpack Windows.winmd");
+    }
+    report.info(format!("downloading {WINMD} from {WINMD_PACKAGE}"));
+    let (first, last) = WINMD_DEFLATE;
+    let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    gz.extend(http::fetch_range(WINMD_PACKAGE, first, last)?);
+    gz.extend(WINMD_TRAILER);
+    fs::create_dir_all(http::cache_dir()?)?;
+    let archive = cached.with_extension("winmd.gz");
+    fs::write(&archive, gz)?;
+    let output = Command::new("gzip").arg("-dc").arg(&archive).output();
+    let _ = fs::remove_file(&archive);
+    let output = output.context("running gzip")?;
+    if !output.status.success() {
+        bail!(
+            "gzip could not unpack {WINMD}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    fs::write(&cached, output.stdout)?;
+    if http::sha256_file(&cached)? != WINMD_SHA256 {
+        let _ = fs::remove_file(&cached);
+        bail!("{WINMD} does not match its pinned SHA-256");
+    }
+    Ok(cached)
 }
 
 pub fn install_plugin_loader<F>(
@@ -488,6 +610,39 @@ mod tests {
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::write(exe, b"exe").unwrap();
         assert!(webview2_installed(dir.path()));
+    }
+
+    #[test]
+    fn shadowing_winmds_move_aside_only_beside_windows_winmd() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = dir.path().join("drive_c/windows/system32/winmetadata");
+        fs::create_dir_all(&meta).unwrap();
+        fs::write(meta.join("windows.foundation.winmd"), b"wine").unwrap();
+        let mut sink = |_: Stream, _: &str| {};
+        let mut report = Report::new(None, &mut sink);
+
+        clear_shadowing_winmds(dir.path(), &mut report);
+        assert!(meta.join("windows.foundation.winmd").exists());
+
+        fs::write(meta.join(WINMD), b"combined").unwrap();
+        clear_shadowing_winmds(dir.path(), &mut report);
+        assert!(!meta.join("windows.foundation.winmd").exists());
+        assert!(
+            meta.join(".wine-shadowed/windows.foundation.winmd")
+                .exists()
+        );
+        assert!(meta.join(WINMD).exists());
+        assert_eq!(winmetadata_dir(dir.path()), Some(meta));
+    }
+
+    /// `XDG_CACHE_HOME=$(mktemp -d) cargo test -- --ignored fetches_windows_winmd`
+    #[test]
+    #[ignore = "downloads from api.nuget.org"]
+    fn fetches_windows_winmd() {
+        let mut sink = |_: Stream, _: &str| {};
+        let mut report = Report::new(None, &mut sink);
+        let path = fetch_windows_winmd(&mut report).unwrap();
+        assert_eq!(http::sha256_file(&path).unwrap(), WINMD_SHA256);
     }
 
     #[test]

@@ -149,6 +149,39 @@ pub(crate) fn download_pinned(
     Ok(path)
 }
 
+/// Bytes `first..=last` of `url`: one entry of a large, immutable archive.
+pub(crate) fn fetch_range(url: &str, first: u64, last: u64) -> Result<Vec<u8>> {
+    if which("curl").is_none() {
+        bail!("curl is required to download {url}");
+    }
+    let len = last - first + 1;
+    let output = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--retry",
+            "3",
+            "--connect-timeout",
+            "30",
+            "-A",
+            USER_AGENT,
+        ])
+        .arg("-r")
+        .arg(format!("{first}-{last}"))
+        // A server that ignores the range would send the whole archive.
+        .arg("--max-filesize")
+        .arg(len.to_string())
+        .arg(url)
+        .output()
+        .with_context(|| format!("running curl for {url}"))?;
+    if !output.status.success() || output.stdout.len() as u64 != len {
+        bail!(
+            "failed to fetch bytes {first}-{last} of {url}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(output.stdout)
+}
+
 /// Fetch a small text document (JSON API, key file) into memory.
 pub(crate) fn fetch_text(url: &str) -> Result<String> {
     let output = if which("curl").is_some() {

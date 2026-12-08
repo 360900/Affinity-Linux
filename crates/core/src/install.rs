@@ -18,7 +18,7 @@ use crate::journal::Report;
 use crate::manifest::{
     Manifest, STEP_BACKENDS, STEP_DEPS, STEP_DESKTOP, STEP_FACADES, STEP_INSTALLER,
     STEP_NATIVE_IMAGES, STEP_PATCH, STEP_PLUGINLOADER, STEP_PREFIX, STEP_WEBVIEW2, STEP_WINE,
-    STEP_WINETRICKS, StepStatus,
+    STEP_WINETRICKS, STEP_WINMETADATA, StepStatus,
 };
 use crate::packages::{Elevation, PlanRunOptions};
 use crate::runner::Stream;
@@ -53,6 +53,7 @@ pub struct SetupReport {
     pub dxvk_version: Option<String>,
     pub used_setup_ui: bool,
     pub facades: bool,
+    pub winmetadata: bool,
     pub patched: bool,
     pub native_images: bool,
     pub pluginloader: bool,
@@ -501,6 +502,11 @@ fn run_extras(
         report.line(stream, line)
     });
     outcome.facades = record(report, outcome, STEP_FACADES, facades, opts);
+    let winmd =
+        extras::install_winmetadata(&opts.prefix, opts.dry_run, CHILD_LOG, |stream, line| {
+            report.line(stream, line)
+        });
+    outcome.winmetadata = record(report, outcome, STEP_WINMETADATA, winmd, opts);
 
     if opts.dry_run || app_exe(&opts.prefix).exists() {
         let patched = patch::apply(&opts.prefix, opts.dry_run, CHILD_LOG, |stream, line| {
@@ -601,6 +607,7 @@ fn finish(opts: &SetupOptions, report: &mut Report<'_>, outcome: &SetupReport) {
         Some(&opts.prefix.join(crate::WINE_DIR_NAME)),
         report,
     );
+    extras::clear_shadowing_winmds(&opts.prefix, report);
     if let Ok(mut manifest) = Manifest::load_or_new(&opts.prefix) {
         manifest.affinity_exe = app_exe(&opts.prefix)
             .exists()
@@ -687,6 +694,7 @@ mod tests {
         assert!(text.contains("ElementalWarrior-wine-11.21-r6.tar.xz"));
         assert!(text.contains("Affinity-x64.exe"));
         assert!(text.contains("WinRT facades"));
+        assert!(text.contains("Windows.winmd"));
         assert!(text.contains("OnMainWindowLoaded"));
         assert!(text.contains("ngen.exe install"));
         assert!(text.contains("AffinityPluginLoader"));
@@ -706,6 +714,7 @@ mod tests {
         let text = lines.join("\n");
         assert!(text.contains("repair"));
         assert!(text.contains("WinRT facades"));
+        assert!(text.contains("Windows.winmd"));
         assert!(text.contains("desktop entry"));
         assert!(!text.contains("Affinity-x64.exe"));
     }

@@ -70,6 +70,9 @@ where
     if !opts.dry_run && backends::sync_app_dlls(&opts.prefix)? {
         report.info("synced the vkd3d-proton runtime next to Affinity");
     }
+    if !opts.dry_run {
+        crate::extras::clear_shadowing_winmds(&opts.prefix, &mut report);
+    }
 
     let gpus = gpu::detect();
     let selection =

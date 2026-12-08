@@ -563,6 +563,7 @@ fn print_outcome(outcome: &install::SetupReport) {
         println!("note: the silent install failed; the Affinity setup window was used");
     }
     println!("  facades       {}", yes_no(outcome.facades));
+    println!("  winmetadata   {}", yes_no(outcome.winmetadata));
     println!("  settings patch {}", yes_no(outcome.patched));
     println!("  native images {}", yes_no(outcome.native_images));
     println!("  plugin loader {}", yes_no(outcome.pluginloader));

@@ -20,6 +20,7 @@ pub const STEP_PATCH: &str = "patch";
 pub const STEP_NATIVE_IMAGES: &str = "native-images";
 pub const STEP_PLUGINLOADER: &str = "pluginloader";
 pub const STEP_FACADES: &str = "facades";
+pub const STEP_WINMETADATA: &str = "winmetadata";
 pub const STEP_WEBVIEW2: &str = "webview2";
 pub const STEP_DESKTOP: &str = "desktop-entry";
 
@@ -34,6 +35,7 @@ pub const ALL_STEPS: &[&str] = &[
     STEP_NATIVE_IMAGES,
     STEP_PLUGINLOADER,
     STEP_FACADES,
+    STEP_WINMETADATA,
     STEP_WEBVIEW2,
     STEP_DESKTOP,
 ];
