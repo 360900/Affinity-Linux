@@ -22,7 +22,7 @@ use crate::{WINE_DIR_NAME, app_exe, deps};
 const DARK_THEME: &str = include_str!("../assets/wine-dark-theme.reg");
 pub const WINE_VERSION: &str = "11.21";
 pub const WINE_FALLBACK_VERSION: &str = "11.20";
-/// jfacemyer/Affinity-Wine-Builder releases with the Affinity patch set,
+/// jfacemyer/Affinity-on-Linux-Wine-Builder releases with the Affinity patch set,
 /// pinned by content so a rebuilt release never installs untested.
 const BUILDS: [(&str, &str, &str); 2] = [
     (
@@ -681,7 +681,7 @@ impl From<&(&'static str, &'static str, &'static str)> for Release {
 impl Release {
     fn url(&self) -> String {
         format!(
-            "https://github.com/jfacemyer/Affinity-Wine-Builder/releases/download/{}/{BUILD_PREFIX}{}.tar.xz",
+            "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/{}/{BUILD_PREFIX}{}.tar.xz",
             self.tag, self.version
         )
     }
@@ -1074,7 +1074,7 @@ mod tests {
         assert_eq!(latest.cache_name(), "ElementalWarrior-wine-11.21-r6.tar.xz");
         assert_eq!(latest.dir_name(), "ElementalWarrior-wine-11.21-r6");
         assert!(latest.url().ends_with(
-            "jfacemyer/Affinity-Wine-Builder/releases/download/11.21-r6/ElementalWarrior-wine-11.21.tar.xz"
+            "jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/11.21-r6/ElementalWarrior-wine-11.21.tar.xz"
         ));
         assert!(BUILDS.iter().all(|build| build.2.len() == 64));
         assert!(release_for("11.19").is_err());
