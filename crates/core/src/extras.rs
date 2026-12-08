@@ -31,8 +31,20 @@ const FACADES: [(&str, &str); 2] = [
     ),
 ];
 
-const PLUGIN_RELEASE_API: &str =
-    "https://api.github.com/repos/noahc3/AffinityPluginLoader/releases/latest";
+/// AffinityPluginLoader dev branch plus Wine fixes (Canva sign-in, quoted
+/// launch arguments, runtime Direct2D patches), until upstream releases them.
+const PLUGIN_RELEASE: &str =
+    "https://github.com/jfacemyer/AffinityPluginLoader/releases/download/wine-fixes-4";
+const PLUGIN_ASSETS: [(&str, &str); 2] = [
+    (
+        "affinitypluginloader-v0.3.0.zip",
+        "5f254cda839a589ff8f17347c693bd4296e8e06079dc76a7d64f6a3b1ba1ca4a",
+    ),
+    (
+        "winefix-v0.3.0.zip",
+        "40297d01f5b15f39dea9872563293989058285a8ac9aa6eca2e0f2a65f960d02",
+    ),
+];
 const WEBVIEW2_URL: &str = "https://github.com/ryzendew/AffinityOnLinux/releases/download/10.4-Wine-Affinity/MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
 
 pub fn install_facades<F>(
@@ -162,48 +174,40 @@ where
     }
 
     if dry_run {
-        report.info(format!("    curl -fsSL {PLUGIN_RELEASE_API}"));
-        report.info("    download affinitypluginloader*.zip and winefix*.zip, extract into the app directory");
+        for (name, sha256) in PLUGIN_ASSETS {
+            report.info(format!(
+                "    curl -fLO {PLUGIN_RELEASE}/{name}  # SHA-256 {sha256}"
+            ));
+        }
+        report.info("    extract both into the app directory, set bezier_split_guard = false");
         return Ok(true);
     }
-
-    let release = http::fetch_text(PLUGIN_RELEASE_API)
-        .context("fetching the AffinityPluginLoader release")?;
-    let json: serde_json::Value = serde_json::from_str(&release)?;
-    let assets = json
-        .get("assets")
-        .and_then(|value| value.as_array())
-        .context("release metadata has no assets")?;
-    let find = |prefix: &str| -> Option<(String, String)> {
-        assets.iter().find_map(|asset| {
-            let name = asset.get("name")?.as_str()?.to_string();
-            if name.to_ascii_lowercase().starts_with(prefix) && name.ends_with(".zip") {
-                let url = asset.get("browser_download_url")?.as_str()?.to_string();
-                Some((name, url))
-            } else {
-                None
-            }
-        })
-    };
-    let loader = find("affinitypluginloader").context("no AffinityPluginLoader zip asset")?;
-    let winefix = find("winefix").context("no WineFix zip asset")?;
 
     let temp = prefix.join(format!(".pluginloader-{}", now_epoch()));
     let _ = fs::remove_dir_all(&temp);
     fs::create_dir_all(&temp)?;
-    for (name, url) in [loader, winefix] {
-        let zip = temp.join(&name);
-        http::download(&mut report, &url, &zip, Duration::from_secs(300))?;
-        let out = temp.join(format!("{name}-extracted"));
+    // Older WineFix shipped a d2d1.dll that now shadows the Wine d2d1 it patches.
+    let _ = fs::remove_file(app_dir.join("d2d1.dll"));
+    for (name, sha256) in PLUGIN_ASSETS {
+        let tag = PLUGIN_RELEASE.rsplit('/').next().unwrap_or_default();
+        let zip = http::download_pinned(
+            &mut report,
+            &format!("{PLUGIN_RELEASE}/{name}"),
+            &format!("{tag}-{name}"),
+            sha256,
+            Duration::from_secs(300),
+        )?;
+        let out = temp.join(name);
         let mut cmd = Command::new("7z");
         cmd.args(["x", "-y"]).arg(seven_zip_out(&out)).arg(&zip);
         let result = run(&mut report, cmd, &[], Duration::from_secs(300))?;
         if !result.success() {
-            report.warn(format!("could not extract {name}"));
-            continue;
+            let _ = fs::remove_dir_all(&temp);
+            bail!("could not extract {name}");
         }
         copy_tree(&out, &app_dir)?;
     }
+    disable_bezier_split_guard(&app_dir)?;
 
     let hook = app_dir.join("AffinityHook.exe");
     if !hook.exists() {
@@ -360,6 +364,26 @@ pub(crate) fn fetch_webview2(
     )
 }
 
+/// WineFix's bezier split guard hooks the fill triangulation in these Wine
+/// builds, so fills vanish and heavy files hang; the builds limit splitting
+/// themselves. WineFix keeps values it finds and fills in the rest.
+fn disable_bezier_split_guard(app_dir: &Path) -> Result<()> {
+    let config = app_dir.join("apl/config/winefix.toml");
+    let text = fs::read_to_string(&config).unwrap_or_default();
+    let mut lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("bezier_split_guard"))
+        .collect();
+    let setting = "bezier_split_guard = false";
+    match lines.iter().position(|line| line.trim() == "[patches]") {
+        Some(index) => lines.insert(index + 1, setting),
+        None => lines.extend(["[patches]", setting]),
+    }
+    fs::create_dir_all(config.parent().context("winefix.toml has no parent")?)?;
+    fs::write(&config, lines.join("\n") + "\n")
+        .with_context(|| format!("writing {}", config.display()))
+}
+
 fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     for entry in fs::read_dir(source)? {
@@ -412,6 +436,28 @@ mod tests {
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::write(exe, b"exe").unwrap();
         assert!(webview2_installed(dir.path()));
+    }
+
+    #[test]
+    fn bezier_split_guard_is_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("apl/config/winefix.toml");
+        disable_bezier_split_guard(dir.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "[patches]\nbezier_split_guard = false\n"
+        );
+
+        fs::write(
+            &config,
+            "[general]\nx = 1\r\n[patches]\r\nbezier_split_guard = true\r\ny = true\r\n",
+        )
+        .unwrap();
+        disable_bezier_split_guard(dir.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "[general]\nx = 1\n[patches]\nbezier_split_guard = false\ny = true\n"
+        );
     }
 
     #[test]

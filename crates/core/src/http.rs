@@ -132,6 +132,32 @@ pub(crate) fn download_cached_cancellable(
     Ok(path)
 }
 
+/// Download `url` into the cache as `name` unless a copy with `sha256` is
+/// there. Anything else is refused and deleted: a pinned file never changes.
+pub(crate) fn download_pinned(
+    report: &mut Report<'_>,
+    url: &str,
+    name: &str,
+    sha256: &str,
+    stall: Duration,
+) -> Result<PathBuf> {
+    let path = cache_dir()?.join(name);
+    let lock = file_lock(&path);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if path.is_file() && sha256_file(&path)? == sha256 {
+        report.info(format!("using cached {name}"));
+        return Ok(path);
+    }
+    download(report, url, &path, stall)?;
+    let actual = sha256_file(&path)?;
+    if actual != sha256 {
+        let _ = std::fs::remove_file(&path);
+        bail!("{name} does not match its pinned SHA-256 (got {actual}, want {sha256})");
+    }
+    report.info(format!("{name}: SHA-256 verified"));
+    Ok(path)
+}
+
 /// Fetch a small text document (JSON API, key file) into memory.
 pub(crate) fn fetch_text(url: &str) -> Result<String> {
     let output = if which("curl").is_some() {
