@@ -1,4 +1,5 @@
-//! Application menu entry, affinity:// handler and protocol registry fix.
+//! Application menu entry, document types, affinity:// handler and protocol
+//! registry fix.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -14,6 +15,17 @@ use crate::runner::{self, RunOptions, Stream};
 use crate::{APP_NAME, WINE_DIR_NAME, wine};
 
 pub const URL_HANDLER_FILE: &str = "affinity-url-handler.desktop";
+pub const MIME_FILE: &str = "affinity-linux.xml";
+const MIME_INFO: &str = include_str!("../assets/affinity-mime.xml");
+const MIME_TYPES: [&str; 7] = [
+    "application/x-affinity",
+    "application/x-affinity-photo",
+    "application/x-affinity-designer",
+    "application/x-affinity-publisher",
+    "application/x-affinity-template",
+    "application/x-affinity-book",
+    "application/x-affinity-package",
+];
 
 const GAC_FACADES: [&str; 2] = [
     "System.Runtime.WindowsRuntime",
@@ -59,12 +71,16 @@ where
     }
 
     fix_protocol_registry(opts, &mut report)?;
+    install_mime_types(opts.dry_run, &mut report)?;
 
     let mut url_handler = false;
     if can_register_url_handler(&opts.prefix) {
         url_handler = register_url_handler(&applications, &exec, opts.dry_run, &mut report)?;
     } else {
         report.info("affinity:// handler skipped until facades and WinMetadata are present");
+    }
+    if !opts.dry_run {
+        refresh_databases(&mut report);
     }
 
     Ok(DesktopOutcome {
@@ -76,16 +92,18 @@ where
 fn desktop_contents(prefix: &Path, exec: &str) -> String {
     let icon = "applications-graphics";
     let path_value = escape_desktop_string(&prefix.display().to_string());
+    let mime_types = MIME_TYPES.join(";");
     format!(
         "[Desktop Entry]\n\
          Name=Affinity Suite\n\
          Comment=Affinity v3 creative suite\n\
          Icon={icon}\n\
          Path={path_value}\n\
-         Exec={exec}\n\
+         Exec={exec} %f\n\
          Terminal=false\n\
          Type=Application\n\
          Categories=Graphics;\n\
+         MimeType={mime_types};\n\
          StartupNotify=true\n\
          StartupWMClass=affinity.exe\n"
     )
@@ -186,16 +204,6 @@ fn register_url_handler(
 
     fs::create_dir_all(applications)?;
     fs::write(&handler, contents).with_context(|| format!("writing {}", handler.display()))?;
-
-    if which("update-desktop-database").is_some() {
-        let mut cmd = Command::new("update-desktop-database");
-        cmd.arg(applications);
-        let _ = runner::run(
-            cmd,
-            RunOptions::default().stall(Duration::from_secs(60)),
-            |stream, line| report.line(stream, line),
-        );
-    }
     let mut registered = false;
     if which("xdg-mime").is_some() {
         let mut cmd = Command::new("xdg-mime");
@@ -221,6 +229,42 @@ fn register_url_handler(
         let _ = fs::remove_file(wine_entry);
     }
     Ok(registered)
+}
+
+fn install_mime_types(dry_run: bool, report: &mut Report<'_>) -> Result<()> {
+    let path = data_home()?.join("mime/packages").join(MIME_FILE);
+    report.info(format!("document types: {}", path.display()));
+    if dry_run || fs::read_to_string(&path).is_ok_and(|text| text == MIME_INFO) {
+        return Ok(());
+    }
+    fs::create_dir_all(path.parent().context("no mime/packages parent")?)?;
+    fs::write(&path, MIME_INFO).with_context(|| format!("writing {}", path.display()))
+}
+
+/// Rebuilds the user's desktop entry and MIME caches.
+pub(crate) fn refresh_databases(report: &mut Report<'_>) {
+    let Ok(data) = data_home() else {
+        return;
+    };
+    for (tool, dir) in [
+        ("update-desktop-database", data.join("applications")),
+        ("update-mime-database", data.join("mime")),
+    ] {
+        if !dir.is_dir() {
+            continue;
+        }
+        if which(tool).is_none() {
+            report.warn(format!("{tool} is missing; file types may not show up"));
+            continue;
+        }
+        let mut cmd = Command::new(tool);
+        cmd.arg(&dir);
+        let _ = runner::run(
+            cmd,
+            RunOptions::default().stall(Duration::from_secs(60)).quiet(),
+            |stream, line| report.line(stream, line),
+        );
+    }
 }
 
 fn fix_protocol_registry(opts: &DesktopOptions, report: &mut Report<'_>) -> Result<()> {
@@ -451,6 +495,19 @@ mod tests {
         )
         .unwrap();
         assert!(can_register_url_handler(dir.path()));
+    }
+
+    #[test]
+    fn mime_types_match_the_definitions() {
+        let defined: Vec<&str> = MIME_INFO
+            .split("<mime-type type=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        assert_eq!(defined, MIME_TYPES);
+        let entry = desktop_contents(Path::new("/p"), "affinity-linux launch");
+        assert!(entry.contains("Exec=affinity-linux launch %f\n"));
+        assert!(entry.contains(&format!("MimeType={};\n", MIME_TYPES.join(";"))));
     }
 
     #[test]

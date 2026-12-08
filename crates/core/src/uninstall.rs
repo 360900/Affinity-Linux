@@ -1,4 +1,4 @@
-//! Remove the Affinity prefix, desktop entries and URL handler.
+//! Remove the Affinity prefix, desktop entries, document types and URL handler.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::desktop;
 use crate::journal::Report;
-use crate::runner::{self, RunOptions, Stream};
+use crate::runner::Stream;
 use crate::{WINE_DIR_NAME, config, wine};
 
 #[derive(Debug, Clone)]
@@ -83,9 +83,7 @@ where
             Err(error) => report.warn(format!("could not remove {}: {error}", path.display())),
         }
     }
-    if outcome.removed_entries > 0 {
-        refresh_desktop_database(&mut report);
-    }
+    desktop::refresh_databases(&mut report);
 
     if opts.prefix.exists() {
         report.info(format!("deleting {}", opts.prefix.display()));
@@ -123,21 +121,6 @@ fn stop_prefix(prefix: &Path, report: &mut Report<'_>) {
     let wine_dir = prefix.join(WINE_DIR_NAME);
     wine::kill_prefix(prefix, Some(&wine_dir), report);
     std::thread::sleep(Duration::from_millis(800));
-}
-
-fn refresh_desktop_database(report: &mut Report<'_>) {
-    if crate::deps::which("update-desktop-database").is_none() {
-        return;
-    }
-    if let Some(dir) = applications_dir() {
-        let mut cmd = Command::new("update-desktop-database");
-        cmd.arg(dir);
-        let _ = runner::run(
-            cmd,
-            RunOptions::default().stall(Duration::from_secs(60)).quiet(),
-            |stream, line| report.line(stream, line),
-        );
-    }
 }
 
 fn make_writable(path: &Path) {
@@ -195,6 +178,9 @@ fn desktop_files() -> Vec<PathBuf> {
     }
     if let Some(desktop) = desktop::desktop_dir() {
         files.push(desktop.join("Affinity.desktop"));
+    }
+    if let Ok(data) = desktop::data_home() {
+        files.push(data.join("mime/packages").join(desktop::MIME_FILE));
     }
     files
 }

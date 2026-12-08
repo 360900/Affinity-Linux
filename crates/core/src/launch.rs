@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use crate::backends;
 use crate::config;
 use crate::gpu::{self, Gpu, Vendor};
 use crate::journal::Report;
 use crate::manifest::now_epoch;
 use crate::runner::{self, RunOptions, Stream};
 use crate::{WINE_DIR_NAME, app_exe};
+use crate::{backends, installer};
 
 pub const CORRUPTION_SIGNATURE: &str = "JPEG XL: input does not have a valid signature";
 
@@ -96,9 +96,10 @@ where
     }
 
     let target = backends::launch_target(&opts.prefix);
+    let args = windows_args(&opts.args);
     let mut cmd = Command::new(&wine);
     cmd.arg(&target);
-    cmd.args(&opts.args);
+    cmd.args(&args);
     for (key, value) in &envs {
         cmd.env(key, value);
     }
@@ -116,7 +117,7 @@ where
             "would run {} {} {}",
             wine.display(),
             target.display(),
-            opts.args.join(" ")
+            args.join(" ")
         ));
         for (key, value) in &envs {
             report.info(format!("env {key}={value}"));
@@ -224,6 +225,16 @@ fn set_graphics_driver(
         Err(error) => report.warn(format!("could not set the Wine {driver} driver: {error}")),
     }
     Ok(())
+}
+
+/// Files handed to us, such as a double-clicked document, as Windows paths.
+fn windows_args(args: &[String]) -> Vec<String> {
+    args.iter()
+        .map(|arg| match fs::canonicalize(arg) {
+            Ok(path) if path.is_file() => installer::to_windows_path(&path),
+            _ => arg.clone(),
+        })
+        .collect()
 }
 
 fn launch_env(
@@ -335,6 +346,22 @@ fn describe(cmd: &Command) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documents_become_windows_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("my art.af");
+        fs::write(&doc, b"").unwrap();
+        let args = vec![doc.display().to_string(), "affinity://callback".into()];
+        let expected = doc.canonicalize().unwrap().display().to_string();
+        assert_eq!(
+            windows_args(&args),
+            [
+                format!("Z:{}", expected.replace('/', "\\")),
+                args[1].clone()
+            ]
+        );
+    }
 
     #[test]
     fn quarantine_moves_profile_and_recreates_it() {

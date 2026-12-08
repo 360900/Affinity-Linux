@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-affinity">
+    <comment>Affinity document</comment>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.af"/>
+    <magic>
+      <match type="string" offset="0" value="\x00\xffKA">
+        <match type="string" offset="8" value="nsrP"/>
+      </match>
+    </magic>
+  </mime-type>
+  <mime-type type="application/x-affinity-photo">
+    <comment>Affinity Photo document</comment>
+    <sub-class-of type="application/x-affinity"/>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.afphoto"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-designer">
+    <comment>Affinity Designer document</comment>
+    <sub-class-of type="application/x-affinity"/>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.afdesign"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-publisher">
+    <comment>Affinity Publisher document</comment>
+    <sub-class-of type="application/x-affinity"/>
+    <generic-icon name="x-office-document"/>
+    <glob pattern="*.afpub"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-template">
+    <comment>Affinity template</comment>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.aftemplate"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-book">
+    <comment>Affinity book</comment>
+    <generic-icon name="x-office-document"/>
+    <glob pattern="*.afbook"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-package">
+    <comment>Affinity package</comment>
+    <generic-icon name="x-office-document"/>
+    <glob pattern="*.afpackage"/>
+  </mime-type>
+</mime-info>

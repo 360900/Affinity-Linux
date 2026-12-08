@@ -324,7 +324,7 @@ fn run(
     runner::run(cmd, options, |stream, line| report.line(stream, line))
 }
 
-fn to_windows_path(path: &Path) -> String {
+pub(crate) fn to_windows_path(path: &Path) -> String {
     format!("Z:{}", path.to_string_lossy().replace('/', "\\"))
 }
 
