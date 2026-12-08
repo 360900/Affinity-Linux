@@ -247,7 +247,7 @@ where
             ));
         }
         report.info("    wine reg add HKLM\\System\\CurrentControlSet\\Services\\edgeupdate /v Start /d 4 /f");
-        report.info("    wine reg add HKCU\\Software\\Wine\\AppDefaults\\msedgewebview2.exe /v Version /d win11 /f");
+        report.info("    wine reg add HKCU\\Software\\Wine\\AppDefaults\\msedgewebview2.exe /v Version /d win7 /f");
         return Ok(true);
     }
 
@@ -292,11 +292,13 @@ fn apply_webview2_registry(prefix: &Path, report: &mut Report<'_>) -> Result<()>
             "REG_DWORD",
             "4",
         ),
+        // The runtime installs as Windows 11, but run as Windows 11 its GPU
+        // process dies and Affinity's Help stays empty.
         (
             "HKCU\\Software\\Wine\\AppDefaults\\msedgewebview2.exe",
             "Version",
             "REG_SZ",
-            "win11",
+            "win7",
         ),
     ];
     for (key, name, kind, value) in entries {
