@@ -46,7 +46,9 @@ const PLUGIN_ASSETS: [(&str, &str); 2] = [
         "40297d01f5b15f39dea9872563293989058285a8ac9aa6eca2e0f2a65f960d02",
     ),
 ];
-const WEBVIEW2_URL: &str = "https://github.com/ryzendew/AffinityOnLinux/releases/download/10.4-Wine-Affinity/MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
+/// Microsoft's Evergreen standalone installer: always the latest runtime.
+const WEBVIEW2_URL: &str = "https://go.microsoft.com/fwlink/?linkid=2124701";
+const WEBVIEW2_FILE: &str = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
 
 pub fn install_facades<F>(
     prefix: &Path,
@@ -416,10 +418,10 @@ where
             report.info("WebView2 is already installed");
         } else {
             report.info(format!(
-                "    curl -fL -o <prefix>/WebView2Installer.exe {WEBVIEW2_URL}"
+                "    curl -fL -o <cache>/{WEBVIEW2_FILE} {WEBVIEW2_URL}"
             ));
             report.info(format!(
-                "    WINEPREFIX={} {}/bin/wine <prefix>/WebView2Installer.exe",
+                "    WINEPREFIX={} {}/bin/wine <cache>/{WEBVIEW2_FILE}",
                 prefix.display(),
                 prefix.join(WINE_DIR_NAME).display()
             ));
@@ -532,7 +534,7 @@ pub(crate) fn fetch_webview2(
     http::download_cached_cancellable(
         report,
         WEBVIEW2_URL,
-        "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+        WEBVIEW2_FILE,
         Duration::from_secs(300),
         cancel,
     )
@@ -676,8 +678,8 @@ mod tests {
         })
         .unwrap();
         let text = lines.join("\n");
-        assert!(text.contains("MicrosoftEdgeWebView2RuntimeInstallerX64.exe"));
-        assert!(!dir.path().join("WebView2Installer.exe").exists());
+        assert!(text.contains(WEBVIEW2_FILE));
+        assert!(text.contains("linkid=2124701"));
 
         assert!(install_plugin_loader(dir.path(), true, None, |_, _| {}).unwrap());
     }
