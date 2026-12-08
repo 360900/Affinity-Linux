@@ -583,6 +583,7 @@ fn finish(opts: &SetupOptions, report: &mut Report<'_>, outcome: &SetupReport) {
     if opts.dry_run {
         return;
     }
+    wine::apply_opencl_guard(&opts.prefix, report);
     if let Ok(mut manifest) = Manifest::load_or_new(&opts.prefix) {
         manifest.affinity_exe = app_exe(&opts.prefix)
             .exists()

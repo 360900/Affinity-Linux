@@ -176,6 +176,9 @@ where
     if let Some(dpi) = opts.dpi {
         set_dpi(prefix, dpi, opts.dry_run, &mut report)?;
     }
+    if !opts.dry_run {
+        apply_opencl_guard(prefix, &mut report);
+    }
 
     if !opts.dry_run {
         let registry_path = prefix.join("system.reg");
@@ -505,6 +508,7 @@ where
     let (tag, switched) = ensure_wine(prefix, None, dry_run, &mut report)?;
     if switched && !dry_run {
         update_prefix(prefix, &mut report)?;
+        apply_opencl_guard(prefix, &mut report);
     }
     Ok(Some(tag))
 }
@@ -738,6 +742,72 @@ fn update_prefix(prefix: &Path, report: &mut Report) -> Result<()> {
         bail!("wineboot -u failed\n{}", result.tail_text(20));
     }
     Ok(())
+}
+
+/// Affinity deadlocks at startup when OpenCL initialises on Wine 11.11 to
+/// 11.18; the pinned builds fix it from 11.19. Older unpinned builds are
+/// treated as affected. Elsewhere our override is removed again.
+pub(crate) fn apply_opencl_guard(prefix: &Path, report: &mut Report) {
+    let Some(tag) = installed_build(prefix) else {
+        return;
+    };
+    let guard = opencl_hangs(&tag);
+    let user_reg = fs::read_to_string(prefix.join("user.reg")).unwrap_or_default();
+    let disabled =
+        reg_value(&user_reg, "Software\\\\Wine\\\\DllOverrides", "opencl") == Some("\"\"");
+    let args: &[&str] = match (guard, disabled) {
+        (true, false) => &[
+            "add",
+            "HKCU\\Software\\Wine\\DllOverrides",
+            "/v",
+            "opencl",
+            "/d",
+            "",
+            "/f",
+        ],
+        (false, true) => &[
+            "delete",
+            "HKCU\\Software\\Wine\\DllOverrides",
+            "/v",
+            "opencl",
+            "/f",
+        ],
+        _ => return,
+    };
+    report.info(if guard {
+        format!("disabling OpenCL in the prefix: Affinity hangs at startup with it on Wine {tag}")
+    } else {
+        format!("re-enabling OpenCL in the prefix for Wine {tag}")
+    });
+    let wine_dir = prefix.join(WINE_DIR_NAME);
+    let mut cmd = Command::new(wine_dir.join("bin/wine"));
+    cmd.arg("reg").args(args);
+    let mut run_opts = stream_opts(Some(Duration::from_secs(120)));
+    run_opts.envs = wine_env(prefix, &wine_dir, "-all");
+    let _ = run_logged(report, cmd, run_opts);
+}
+
+fn opencl_hangs(tag: &str) -> bool {
+    let (version, pinned) = match tag.split_once("-r") {
+        Some((version, _)) => (version, true),
+        None => (tag, false),
+    };
+    let mut parts = version
+        .split('.')
+        .map(|part| part.parse::<u32>().unwrap_or(0));
+    let version = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    version >= (11, 11) && (version < (11, 19) || !pinned)
+}
+
+/// Raw value of `name` in a `.reg` file section (keys use `\\` separators).
+fn reg_value<'a>(text: &'a str, section: &str, name: &str) -> Option<&'a str> {
+    let header = format!("[{section}]");
+    let quoted = format!("\"{name}\"=");
+    text.lines()
+        .skip_while(|line| !line.starts_with(&header))
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .find_map(|line| line.strip_prefix(&quoted))
 }
 
 fn link_wine(prefix: &Path, extracted: &Path) -> Result<()> {
@@ -1074,6 +1144,25 @@ mod tests {
             chosen("ElementalWarrior-wine-11.19"),
             ("11.21-r6".into(), true)
         );
+    }
+
+    #[test]
+    fn opencl_is_off_where_affinity_hangs() {
+        assert!(!opencl_hangs("11.21-r6"));
+        assert!(!opencl_hangs("11.19-r10"));
+        assert!(opencl_hangs("11.18-r1"));
+        assert!(opencl_hangs("11.19"));
+        assert!(!opencl_hangs("10.10"));
+    }
+
+    #[test]
+    fn reads_reg_values_per_section() {
+        let reg = "[Software\\\\Wine\\\\AppDefaults\\\\x.exe\\\\DllOverrides] 1\n\"opencl\"=\"builtin\"\n\n\
+                   [Software\\\\Wine\\\\DllOverrides] 1733\n#time=1\n\"opencl\"=\"\"\n";
+        let section = "Software\\\\Wine\\\\DllOverrides";
+        assert_eq!(reg_value(reg, section, "opencl"), Some("\"\""));
+        assert_eq!(reg_value(reg, section, "d3d12"), None);
+        assert_eq!(reg_value("", section, "opencl"), None);
     }
 
     #[test]
