@@ -67,7 +67,7 @@ enum Command {
         /// Do not ask for confirmation
         #[arg(long)]
         yes: bool,
-        /// Wine build to install (11.19 or 11.18)
+        /// Wine build to install (11.21 or 11.20)
         #[arg(long)]
         version: Option<String>,
         /// Prefix override; does not change the saved config
@@ -467,14 +467,15 @@ fn run_install(
             "install if missing"
         }
     );
-    println!(
-        "  wine      {}",
-        if skip_wine {
-            "reuse the existing prefix"
-        } else {
-            "bootstrap 11.19 (fallback 11.18)"
-        }
-    );
+    if skip_wine {
+        println!("  wine      reuse the existing prefix");
+    } else {
+        println!(
+            "  wine      bootstrap {} (fallback {})",
+            wine::WINE_VERSION,
+            wine::WINE_FALLBACK_VERSION
+        );
+    }
     println!(
         "  backend   {}",
         match backend {

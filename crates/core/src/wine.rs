@@ -1,8 +1,9 @@
 //! Patched Wine bootstrap for the Affinity prefix.
 //!
-//! The prefix must always use the ElementalWarrior build that created it.
-//! This module downloads the build, links it into the prefix, installs the
-//! winetricks runtimes, sets Windows 11 and verifies .NET Framework 4.8.
+//! Downloads a pinned ElementalWarrior build, links it into the prefix,
+//! installs the winetricks runtimes, sets Windows 11 and verifies .NET
+//! Framework 4.8. Moving a prefix to another pinned build updates it with
+//! `wineboot -u`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,9 +19,23 @@ use crate::manifest::now_epoch;
 use crate::runner::{self, RunOptions, RunResult, Stream};
 use crate::{WINE_DIR_NAME, app_exe, deps};
 
-pub const WINE_VERSION: &str = "11.19";
-pub const WINE_FALLBACK_VERSION: &str = "11.18";
-const RELEASE_TAG: &str = "11.18";
+pub const WINE_VERSION: &str = "11.21";
+pub const WINE_FALLBACK_VERSION: &str = "11.20";
+/// jfacemyer/Affinity-Wine-Builder releases with the Affinity patch set,
+/// pinned by content so a rebuilt release never installs untested.
+const BUILDS: [(&str, &str, &str); 2] = [
+    (
+        WINE_VERSION,
+        "11.21-r6",
+        "4f74e8676b4f40d4e4fc24e610187c2a6bb16a135b9cf538edf1b4f5de9523e3",
+    ),
+    (
+        WINE_FALLBACK_VERSION,
+        "11.20-r8",
+        "e582d4897781dcb5a4631c81c82b54205b294eb66f74eb17c07e39b3d3fd5675",
+    ),
+];
+const BUILD_PREFIX: &str = "ElementalWarrior-wine-";
 const THEME_URL: &str = "https://raw.githubusercontent.com/seapear/AffinityOnLinux/refs/heads/main/Auxiliary/Other/wine-dark-theme.reg";
 
 /// Order matters: .NET first, then fonts and runtimes.
@@ -120,7 +135,7 @@ where
             .with_context(|| format!("creating prefix {}", prefix.display()))?;
     }
 
-    let wine_version = ensure_wine(
+    let (wine_version, switched) = ensure_wine(
         prefix,
         opts.wine_version.as_deref(),
         opts.dry_run,
@@ -129,7 +144,11 @@ where
     let wine_dir = prefix.join(WINE_DIR_NAME);
 
     if prefix.join("system.reg").exists() {
-        report.info("prefix is already initialized; keeping its Wine environment");
+        if switched && !opts.dry_run {
+            update_prefix(prefix, &mut report)?;
+        } else {
+            report.info("prefix is already initialized");
+        }
     } else if opts.dry_run {
         report.info(format!(
             "    WINEPREFIX={} {} -u",
@@ -467,139 +486,137 @@ fn winetricks_command(component: &str) -> Command {
     cmd
 }
 
+/// Moves an existing prefix off a build that is no longer pinned. Returns the
+/// new build, or `None` when the prefix already runs a pinned one.
+pub fn upgrade<F>(
+    prefix: &Path,
+    dry_run: bool,
+    log_path: Option<PathBuf>,
+    on_line: F,
+) -> Result<Option<String>>
+where
+    F: FnMut(Stream, &str),
+{
+    let mut sink = on_line;
+    let mut report = Report::new(log_path, &mut sink);
+    if installed_build(prefix).is_some_and(|tag| BUILDS.iter().any(|build| build.1 == tag)) {
+        return Ok(None);
+    }
+    let (tag, switched) = ensure_wine(prefix, None, dry_run, &mut report)?;
+    if switched && !dry_run {
+        update_prefix(prefix, &mut report)?;
+    }
+    Ok(Some(tag))
+}
+
+/// Returns the build in use and whether the prefix had another one before.
 fn ensure_wine(
     prefix: &Path,
     requested: Option<&str>,
     dry_run: bool,
     report: &mut Report,
-) -> Result<String> {
-    if let Some(existing) = detect_installed_build(prefix) {
-        let compatible = requested
-            .map(|requested| existing == requested)
-            .unwrap_or(true);
-        if compatible {
-            report.info(format!("using existing Wine {existing}"));
-            return Ok(existing);
+) -> Result<(String, bool)> {
+    let installed = installed_build(prefix);
+    let candidates = match requested {
+        Some(version) => vec![release_for(version)?],
+        None => {
+            // Keep the installed version line, then fall back to the others.
+            let line = installed.as_deref().and_then(|tag| tag.split("-r").next());
+            let mut all: Vec<Release> = BUILDS.iter().map(Release::from).collect();
+            all.sort_by_key(|release| Some(release.version) != line);
+            all
         }
-
-        if prefix.join("system.reg").exists() {
-            bail!(
-                "prefix already uses Wine {existing}; refusing to switch builds inside an initialized prefix. Remove {} and rerun with the requested version.",
-                prefix.display()
-            );
-        }
-        report.warn(format!(
-            "replacing Wine {existing} with {} in an uninitialized prefix",
-            requested.unwrap_or(WINE_VERSION)
-        ));
+    };
+    if let Some(tag) = &installed
+        && candidates.first().is_some_and(|release| release.tag == tag)
+    {
+        report.info(format!("using existing Wine {tag}"));
+        return Ok((tag.clone(), false));
     }
-
-    install_wine(prefix, requested, dry_run, report)
+    if let Some(tag) = &installed {
+        report.info(format!("replacing Wine {tag}"));
+    }
+    let tag = install_wine(prefix, &candidates, dry_run, report)?;
+    if !dry_run {
+        remove_other_builds(prefix, &tag);
+    }
+    Ok((tag, installed.is_some()))
 }
 
-fn detect_installed_build(prefix: &Path) -> Option<String> {
+/// Tag of the linked build: `11.21-r6`, or a bare version for older builds.
+pub fn installed_build(prefix: &Path) -> Option<String> {
     let link = prefix.join(WINE_DIR_NAME);
     if !link.join("bin/wine").is_file() {
         return None;
     }
     let target = fs::read_link(&link).ok()?;
     let name = target.file_name()?.to_string_lossy();
-    let version = name.strip_prefix("ElementalWarrior-wine-")?;
-    Some(version.to_string())
+    Some(name.strip_prefix(BUILD_PREFIX)?.to_string())
 }
 
 fn install_wine(
     prefix: &Path,
-    requested: Option<&str>,
+    candidates: &[Release],
     dry_run: bool,
     report: &mut Report,
 ) -> Result<String> {
-    let candidates = match requested {
-        Some(version) => {
-            release_for(version)?;
-            vec![version.to_string()]
-        }
-        None => vec![WINE_VERSION.to_string(), WINE_FALLBACK_VERSION.to_string()],
-    };
-
-    if let Some(cached) = candidates
-        .iter()
-        .find(|version| find_wine_dir(prefix, version).is_some())
-    {
-        let dir = find_wine_dir(prefix, cached).expect("checked above");
-        report.info(format!("found extracted Wine {cached}"));
-        if dry_run {
-            report.info(format!(
-                "    ln -s {} {}",
-                dir.display(),
-                prefix.join(WINE_DIR_NAME).display()
-            ));
-        } else {
-            link_wine(prefix, &dir)?;
-            verify_wine(prefix, dry_run, report)?;
-        }
-        return Ok(cached.clone());
-    }
-
     if dry_run {
-        let release = release_for(&candidates[0])?;
-        let archive = http::cache_dir()?.join(&release.file_name);
+        let release = &candidates[0];
         report.info(format!(
-            "    curl -fLR -z {0} -o {0} {1}",
-            archive.display(),
-            release.url
+            "    curl -fL -o {} {}  # SHA-256 {}",
+            http::cache_dir()?.join(release.cache_name()).display(),
+            release.url(),
+            release.sha256
         ));
         report.info(format!(
-            "    tar -xJf {} -C {} --no-same-owner",
-            archive.display(),
-            prefix.display()
+            "    tar -xJf <archive> -C {} && mv {}{}* {}",
+            prefix.display(),
+            BUILD_PREFIX,
+            release.version,
+            prefix.join(release.dir_name()).display()
         ));
         report.info(format!(
             "    ln -s {} {}",
-            release.dir_pattern,
+            release.dir_name(),
             prefix.join(WINE_DIR_NAME).display()
         ));
-        report.info(format!(
-            "    {} --version",
-            prefix.join(WINE_DIR_NAME).join("bin/wine").display()
-        ));
-        if candidates.len() > 1 {
+        if let Some(fallback) = candidates.get(1) {
             report.info(format!(
                 "    fallback: Wine {} if {} fails",
-                candidates[1], candidates[0]
+                fallback.tag, release.tag
             ));
         }
-        return Ok(candidates[0].clone());
+        return Ok(release.tag.to_string());
     }
 
     let mut errors = Vec::new();
-    for version in &candidates {
-        let release = release_for(version)?;
-
-        if let Some(dir) = find_wine_dir(prefix, version) {
-            report.info(format!("found extracted Wine {version}"));
+    for release in candidates {
+        let dir = prefix.join(release.dir_name());
+        if dir.join("bin/wine").is_file() {
+            report.info(format!("found extracted Wine {}", release.tag));
             link_wine(prefix, &dir)?;
             verify_wine(prefix, dry_run, report)?;
-            return Ok(version.clone());
+            return Ok(release.tag.to_string());
         }
 
-        report.info(format!("downloading Wine {version}"));
-        let archive = match http::download_cached(
+        report.info(format!("downloading Wine {}", release.tag));
+        let archive = match http::download_pinned(
             report,
-            &release.url,
-            &release.file_name,
+            &release.url(),
+            &release.cache_name(),
+            release.sha256,
             Duration::from_secs(300),
         ) {
             Ok(archive) => archive,
             Err(error) => {
-                report.warn(format!("Wine {version} download failed: {error:#}"));
-                errors.push(format!("{version}: download failed"));
+                report.warn(format!("Wine {} download failed: {error:#}", release.tag));
+                errors.push(format!("{}: download failed", release.tag));
                 continue;
             }
         };
 
-        report.info(format!("extracting Wine {version}"));
-        let staging = prefix.join(format!(".wine-extract-{version}"));
+        report.info(format!("extracting Wine {}", release.tag));
+        let staging = prefix.join(format!(".wine-extract-{}", release.tag));
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).with_context(|| format!("creating {}", staging.display()))?;
         let mut cmd = Command::new("tar");
@@ -610,44 +627,27 @@ fn install_wine(
             .args(["--no-same-owner", "--overwrite"]);
         let run_opts = stream_opts(Some(Duration::from_secs(1800)));
         let result = run_logged(report, cmd, run_opts)?;
-        if !result.success() {
+        let staged = find_wine_dir(&staging, release.version);
+        let (true, Some(staged)) = (result.success(), staged) else {
             let _ = fs::remove_dir_all(&staging);
-            // Likely a damaged download; fetch it again next time.
-            let _ = fs::remove_file(&archive);
             report.warn(format!(
-                "Wine {version} extraction failed\n{}",
+                "Wine {} archive could not be extracted\n{}",
+                release.tag,
                 result.tail_text(10)
             ));
-            errors.push(format!("{version}: extraction failed"));
-            continue;
-        }
-
-        let Some(staged_dir) = find_wine_dir(&staging, version) else {
-            let _ = fs::remove_dir_all(&staging);
-            report.warn(format!(
-                "Wine {version} archive did not contain {}",
-                release.dir_pattern
-            ));
-            errors.push(format!("{version}: archive layout not recognized"));
+            errors.push(format!("{}: extraction failed", release.tag));
             continue;
         };
 
-        let dir_name = staged_dir
-            .file_name()
-            .context("extracted Wine directory name")?
-            .to_os_string();
-        let dir = prefix.join(dir_name);
-        if dir.exists() {
-            let _ = fs::remove_dir_all(&dir);
-        }
-        let move_res = fs::rename(&staged_dir, &dir)
-            .with_context(|| format!("moving {} to {}", staged_dir.display(), dir.display()));
+        let _ = fs::remove_dir_all(&dir);
+        let moved = fs::rename(&staged, &dir)
+            .with_context(|| format!("moving {} to {}", staged.display(), dir.display()));
         let _ = fs::remove_dir_all(&staging);
-        move_res?;
+        moved?;
 
         link_wine(prefix, &dir)?;
         verify_wine(prefix, dry_run, report)?;
-        return Ok(version.clone());
+        return Ok(release.tag.to_string());
     }
 
     bail!(
@@ -657,39 +657,87 @@ fn install_wine(
 }
 
 fn release_for(version: &str) -> Result<Release> {
-    if version != WINE_VERSION && version != WINE_FALLBACK_VERSION {
-        bail!(
-            "unsupported Wine version '{version}' (expected {WINE_VERSION} or {WINE_FALLBACK_VERSION})"
-        );
-    }
-    Ok(Release {
-        dir_pattern: format!("ElementalWarrior-wine-{version}"),
-        file_name: format!("ElementalWarrior-wine-{version}.tar.xz"),
-        url: format!(
-            "https://github.com/ryzendew/Affinity-Wine-Builder/releases/download/{RELEASE_TAG}/ElementalWarrior-wine-{version}.tar.xz"
-        ),
-    })
+    BUILDS
+        .iter()
+        .find(|build| build.0 == version)
+        .map(Release::from)
+        .with_context(|| {
+            format!("unsupported Wine version '{version}' (expected {WINE_VERSION} or {WINE_FALLBACK_VERSION})")
+        })
 }
 
 struct Release {
-    dir_pattern: String,
-    file_name: String,
-    url: String,
+    version: &'static str,
+    tag: &'static str,
+    sha256: &'static str,
 }
 
-fn find_wine_dir(prefix: &Path, version: &str) -> Option<PathBuf> {
-    let pattern = format!("ElementalWarrior-wine-{version}");
-    let entries = fs::read_dir(prefix).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir()
-            && entry.file_name().to_string_lossy().starts_with(&pattern)
-            && path.join("bin/wine").is_file()
-        {
-            return Some(path);
+impl From<&(&'static str, &'static str, &'static str)> for Release {
+    fn from(&(version, tag, sha256): &(&'static str, &'static str, &'static str)) -> Self {
+        Release {
+            version,
+            tag,
+            sha256,
         }
     }
-    None
+}
+
+impl Release {
+    fn url(&self) -> String {
+        format!(
+            "https://github.com/jfacemyer/Affinity-Wine-Builder/releases/download/{}/{BUILD_PREFIX}{}.tar.xz",
+            self.tag, self.version
+        )
+    }
+
+    fn cache_name(&self) -> String {
+        format!("{BUILD_PREFIX}{}.tar.xz", self.tag)
+    }
+
+    fn dir_name(&self) -> String {
+        format!("{BUILD_PREFIX}{}", self.tag)
+    }
+}
+
+fn find_wine_dir(dir: &Path, version: &str) -> Option<PathBuf> {
+    let pattern = format!("{BUILD_PREFIX}{version}");
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(&pattern))
+                && path.join("bin/wine").is_file()
+        })
+}
+
+/// Old builds are ~1 GB each and nothing links to them any more.
+fn remove_other_builds(prefix: &Path, tag: &str) {
+    let keep = format!("{BUILD_PREFIX}{tag}");
+    for entry in fs::read_dir(prefix).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with(BUILD_PREFIX) && name != keep && entry.path().is_dir() {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// `wineboot -u`: brings a prefix up to date with the build it now uses.
+fn update_prefix(prefix: &Path, report: &mut Report) -> Result<()> {
+    let wine_dir = prefix.join(WINE_DIR_NAME);
+    report.info("updating the prefix for the new Wine build");
+    kill_prefix(prefix, Some(&wine_dir), report);
+    let mut cmd = Command::new(wine_dir.join("bin/wineboot"));
+    cmd.arg("-u");
+    let mut run_opts = stream_opts(Some(Duration::from_secs(900)));
+    run_opts.envs = wine_setup_env(prefix, &wine_dir);
+    let result = run_logged(report, cmd, run_opts)?;
+    kill_prefix(prefix, Some(&wine_dir), report);
+    if !result.success() {
+        bail!("wineboot -u failed\n{}", result.tail_text(20));
+    }
+    Ok(())
 }
 
 fn link_wine(prefix: &Path, extracted: &Path) -> Result<()> {
@@ -948,12 +996,16 @@ mod tests {
     }
 
     #[test]
-    fn release_assets_match_the_upstream_tag() {
-        let latest = release_for("11.19").unwrap();
-        assert_eq!(latest.file_name, "ElementalWarrior-wine-11.19.tar.xz");
-        assert_eq!(latest.dir_pattern, "ElementalWarrior-wine-11.19");
-        assert!(latest.url.contains("/releases/download/11.18/"));
-        assert!(release_for("11.20").is_err());
+    fn releases_are_pinned_builds() {
+        let latest = release_for(WINE_VERSION).unwrap();
+        assert_eq!(latest.tag, "11.21-r6");
+        assert_eq!(latest.cache_name(), "ElementalWarrior-wine-11.21-r6.tar.xz");
+        assert_eq!(latest.dir_name(), "ElementalWarrior-wine-11.21-r6");
+        assert!(latest.url().ends_with(
+            "jfacemyer/Affinity-Wine-Builder/releases/download/11.21-r6/ElementalWarrior-wine-11.21.tar.xz"
+        ));
+        assert!(BUILDS.iter().all(|build| build.2.len() == 64));
+        assert!(release_for("11.19").is_err());
     }
 
     #[test]
@@ -965,9 +1017,10 @@ mod tests {
         let report = setup(&options(&prefix), |_, line| lines.push(line.to_string())).unwrap();
 
         assert!(!prefix.exists());
-        assert_eq!(report.wine_version.as_deref(), Some("11.19"));
+        assert_eq!(report.wine_version.as_deref(), Some("11.21-r6"));
         let text = lines.join("\n");
-        assert!(text.contains("ElementalWarrior-wine-11.19.tar.xz"));
+        assert!(text.contains("ElementalWarrior-wine-11.21-r6.tar.xz"));
+        assert!(text.contains("fallback: Wine 11.20-r8"));
         assert!(text.contains("wineboot"));
         assert!(text.contains("dotnet48"));
         assert!(text.contains("corefonts"));
@@ -976,29 +1029,51 @@ mod tests {
         assert!(text.contains("regedit"));
     }
 
-    #[test]
-    fn detects_build_from_symlink() {
-        let dir = tempfile::tempdir().unwrap();
-        let prefix = dir.path();
-        let build = prefix.join("ElementalWarrior-wine-11.19/bin");
+    fn fake_build(prefix: &Path, name: &str) {
+        let build = prefix.join(name).join("bin");
         fs::create_dir_all(&build).unwrap();
         fs::write(build.join("wine"), "fake").unwrap();
-        std::os::unix::fs::symlink("ElementalWarrior-wine-11.19", prefix.join(WINE_DIR_NAME))
-            .unwrap();
-
-        assert_eq!(detect_installed_build(prefix).as_deref(), Some("11.19"));
+        let _ = fs::remove_file(prefix.join(WINE_DIR_NAME));
+        std::os::unix::fs::symlink(name, prefix.join(WINE_DIR_NAME)).unwrap();
     }
 
     #[test]
-    fn detects_extracted_build() {
+    fn detects_build_from_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        fake_build(dir.path(), "ElementalWarrior-wine-11.19");
+        assert_eq!(installed_build(dir.path()).as_deref(), Some("11.19"));
+        fake_build(dir.path(), "ElementalWarrior-wine-11.21-r6");
+        assert_eq!(installed_build(dir.path()).as_deref(), Some("11.21-r6"));
+        assert!(find_wine_dir(dir.path(), "11.21").is_some());
+        assert!(find_wine_dir(dir.path(), "11.20").is_none());
+    }
+
+    #[test]
+    fn keeps_pinned_builds_and_replaces_others() {
         let dir = tempfile::tempdir().unwrap();
         let prefix = dir.path();
-        let build = prefix.join("ElementalWarrior-wine-11.18/bin");
-        fs::create_dir_all(&build).unwrap();
-        fs::write(build.join("wine"), "fake").unwrap();
-
-        assert!(find_wine_dir(prefix, "11.18").is_some());
-        assert!(find_wine_dir(prefix, "11.19").is_none());
+        let mut sink = |_: Stream, _: &str| {};
+        let mut report = Report::new(None, &mut sink);
+        let mut chosen = |name: &str| {
+            fake_build(prefix, name);
+            ensure_wine(prefix, None, true, &mut report).unwrap()
+        };
+        assert_eq!(
+            chosen("ElementalWarrior-wine-11.21-r6"),
+            ("11.21-r6".into(), false)
+        );
+        assert_eq!(
+            chosen("ElementalWarrior-wine-11.20-r8"),
+            ("11.20-r8".into(), false)
+        );
+        assert_eq!(
+            chosen("ElementalWarrior-wine-11.20-r4"),
+            ("11.20-r8".into(), true)
+        );
+        assert_eq!(
+            chosen("ElementalWarrior-wine-11.19"),
+            ("11.21-r6".into(), true)
+        );
     }
 
     #[test]

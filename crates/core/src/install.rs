@@ -191,6 +191,13 @@ where
     if !opts.dry_run {
         ensure_installed(&opts.prefix)?;
     }
+    outcome.wine_version = wine::upgrade(&opts.prefix, opts.dry_run, CHILD_LOG, |stream, line| {
+        report.line(stream, line)
+    })?;
+    if outcome.wine_version.is_some() {
+        // vkd3d-proton lives inside the Wine build.
+        apply_backend(opts, &mut report, &mut outcome);
+    }
 
     mark(
         &opts.prefix,
@@ -659,7 +666,7 @@ mod tests {
         let mut lines = Vec::new();
         let report = install(&options(&prefix), |_, line| lines.push(line.to_string())).unwrap();
         let text = lines.join("\n");
-        assert!(text.contains("ElementalWarrior-wine-11.19.tar.xz"));
+        assert!(text.contains("ElementalWarrior-wine-11.21-r6.tar.xz"));
         assert!(text.contains("Affinity-x64.exe"));
         assert!(text.contains("WinRT facades"));
         assert!(text.contains("OnMainWindowLoaded"));

@@ -55,15 +55,6 @@ fn file_lock(path: &Path) -> Arc<Mutex<()>> {
 /// curl's `-z` against the server's Last-Modified, so an unchanged file costs
 /// one request and a newer release is still picked up. When the server cannot
 /// be reached the cached copy is used.
-pub(crate) fn download_cached(
-    report: &mut Report<'_>,
-    url: &str,
-    name: &str,
-    stall: Duration,
-) -> Result<PathBuf> {
-    download_cached_cancellable(report, url, name, stall, None)
-}
-
 pub(crate) fn download_cached_cancellable(
     report: &mut Report<'_>,
     url: &str,
@@ -234,7 +225,7 @@ fn download_with_cancel(
     if has_curl {
         let mut cmd = Command::new("curl");
         cmd.args(CURL_DOWNLOAD)
-            // Keep the server's timestamp so `download_cached` can revalidate.
+            // Keep the server's timestamp so `download_cached_cancellable` can revalidate.
             .arg("-R")
             .arg("-o")
             .arg(&partial)
