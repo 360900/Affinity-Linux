@@ -43,4 +43,49 @@
     <generic-icon name="x-office-document"/>
     <glob pattern="*.afpackage"/>
   </mime-type>
+  <mime-type type="application/x-affinity-assets">
+    <comment>Affinity assets</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.afassets"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-brushes">
+    <comment>Affinity brushes</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.afbrushes"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-font">
+    <comment>Affinity font</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.affont"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-luts">
+    <comment>Affinity LUTs</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.afluts"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-macros">
+    <comment>Affinity macros</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.afmacros"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-palette">
+    <comment>Affinity palette</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.afpalette"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-styles">
+    <comment>Affinity styles</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.afstyles"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-studio">
+    <comment>Affinity studio preset</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.afstudio"/>
+  </mime-type>
+  <mime-type type="application/x-affinity-shortcuts">
+    <comment>Affinity keyboard shortcuts</comment>
+    <generic-icon name="package-x-generic"/>
+    <glob pattern="*.afshort"/>
+  </mime-type>
 </mime-info>

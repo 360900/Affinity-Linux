@@ -14,7 +14,7 @@ implementation of the Wine pipeline.
 - Dependency installation for Arch, Ubuntu-family, Fedora and openSUSE
 - Wine prefix bootstrap with dotnet48 verification
 - Wine and plugin downloads pinned by SHA-256
-- Opens `.af`, `.afphoto`, `.afdesign` and `.afpub` files from the file manager
+- Opens Affinity documents and imports add-ons from the file manager
 - Automatic Wine DPI from the display's resolution and scale
 - GPU acceleration via vkd3d-proton or DXVK, optional OpenCL
 - Desktop entries, corruption guard, live log and visible errors

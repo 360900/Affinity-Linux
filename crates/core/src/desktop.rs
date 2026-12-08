@@ -17,7 +17,7 @@ use crate::{APP_NAME, WINE_DIR_NAME, wine};
 pub const URL_HANDLER_FILE: &str = "affinity-url-handler.desktop";
 pub const MIME_FILE: &str = "affinity-linux.xml";
 const MIME_INFO: &str = include_str!("../assets/affinity-mime.xml");
-const MIME_TYPES: [&str; 7] = [
+const MIME_TYPES: [&str; 16] = [
     "application/x-affinity",
     "application/x-affinity-photo",
     "application/x-affinity-designer",
@@ -25,6 +25,15 @@ const MIME_TYPES: [&str; 7] = [
     "application/x-affinity-template",
     "application/x-affinity-book",
     "application/x-affinity-package",
+    "application/x-affinity-assets",
+    "application/x-affinity-brushes",
+    "application/x-affinity-font",
+    "application/x-affinity-luts",
+    "application/x-affinity-macros",
+    "application/x-affinity-palette",
+    "application/x-affinity-styles",
+    "application/x-affinity-studio",
+    "application/x-affinity-shortcuts",
 ];
 
 const GAC_FACADES: [&str; 2] = [
