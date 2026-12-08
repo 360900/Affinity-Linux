@@ -1,6 +1,7 @@
 //! Headless engine for the Affinity v3 Linux installer.
 
 pub mod backends;
+mod cil;
 pub mod config;
 pub mod deps;
 pub mod desktop;

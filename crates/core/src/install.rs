@@ -669,7 +669,7 @@ mod tests {
         assert!(text.contains("ElementalWarrior-wine-11.19.tar.xz"));
         assert!(text.contains("Affinity-x64.exe"));
         assert!(text.contains("WinRT facades"));
-        assert!(text.contains("AffinityPatcher"));
+        assert!(text.contains("OnMainWindowLoaded"));
         assert!(text.contains("AffinityPluginLoader"));
         assert!(text.contains("settings"));
         assert!(text.contains("WebView2"));

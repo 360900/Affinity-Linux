@@ -82,12 +82,6 @@ const SPECS: &[Spec] = &[
         required: true,
     },
     Spec {
-        name: "dotnet",
-        command: "dotnet",
-        args: &["--list-sdks"],
-        required: true,
-    },
-    Spec {
         name: "lspci",
         command: "lspci",
         args: &["--version"],
@@ -124,14 +118,7 @@ fn check(spec: &Spec) -> DepCheck {
                 .map(str::trim)
                 .find(|line| !line.is_empty())
                 .map(|line| line.chars().take(100).collect::<String>());
-            // dotnet present but no SDK installed (runtime only) is not enough.
-            let has_sdk = spec.command != "dotnet" || version.is_some();
-            let version = match version {
-                Some(version) => Some(version),
-                None if spec.command == "dotnet" => Some("no SDK found".to_string()),
-                None => None,
-            };
-            (has_sdk, version)
+            (true, version)
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => (false, None),
         Err(err) => (true, Some(format!("error: {err}"))),

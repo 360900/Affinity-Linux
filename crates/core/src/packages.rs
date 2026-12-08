@@ -97,14 +97,14 @@ fn plan_with(os: &OsRelease, multilib: Option<bool>, ostree: Option<bool>) -> Pa
         Family::Suse => suse_plan(),
         Family::Debian => {
             notes.push(
-                "Debian is not officially supported. Install wine, winetricks, wget, curl, 7z, tar, jq, zstd, xz and a .NET SDK 8/10 manually."
+                "Debian is not officially supported. Install wine, winetricks, wget, curl, 7z, tar, jq, zstd and xz manually."
                     .to_string(),
             );
             ("debian".to_string(), Vec::new())
         }
         Family::Unknown => {
             notes.push(
-                "Unknown distribution. Install wine, winetricks, wget, curl, 7z, tar, jq, zstd, xz and a .NET SDK 8/10 manually."
+                "Unknown distribution. Install wine, winetricks, wget, curl, 7z, tar, jq, zstd and xz manually."
                     .to_string(),
             );
             ("unknown".to_string(), Vec::new())
@@ -128,15 +128,11 @@ fn arch_plan(multilib_enabled: bool) -> (String, Vec<PackageStep>) {
         ));
     }
     steps.push(PackageStep::root(
-        "Install Wine and build dependencies",
+        "Install Wine and dependencies",
         pacman_install(
             "-Syu",
             "wine winetricks wget curl 7zip unzip tar jq zstd xz pciutils",
         ),
-    ));
-    steps.push(PackageStep::root_optional(
-        "Install .NET SDKs",
-        pacman_install("-S", "dotnet-sdk dotnet-sdk-8.0 dotnet-sdk-10.0"),
     ));
     ("arch".to_string(), steps)
 }
@@ -165,9 +161,6 @@ fn ubuntu_plan(os: &OsRelease) -> (String, Vec<PackageStep>) {
                 "Build winetricks from source",
                 "rm -rf /tmp/affinity-winetricks && git clone --depth=1 https://github.com/Winetricks/winetricks /tmp/affinity-winetricks && make -C /tmp/affinity-winetricks install && rm -rf /tmp/affinity-winetricks",
             ));
-            steps.push(dotnet_step(
-                "DEBIAN_FRONTEND=noninteractive apt-get install -y dotnet-sdk-8.0 dotnet-sdk-10.0",
-            ));
             ("pikaos-winehq-forky".to_string(), steps)
         }
         "linuxmint" | "mint" => {
@@ -179,9 +172,6 @@ fn ubuntu_plan(os: &OsRelease) -> (String, Vec<PackageStep>) {
             let mut steps = Vec::new();
             add_winehq_repo(&mut steps, sources);
             steps.push(winehq_install_step(true));
-            steps.push(dotnet_step(
-                "DEBIAN_FRONTEND=noninteractive apt-get install -y dotnet-sdk-8.0 dotnet-sdk-10.0",
-            ));
             (format!("mint-{major}-winehq-{codename}"), steps)
         }
         "zorin" => {
@@ -193,18 +183,12 @@ fn ubuntu_plan(os: &OsRelease) -> (String, Vec<PackageStep>) {
             let mut steps = Vec::new();
             add_winehq_repo(&mut steps, sources);
             steps.push(winehq_install_step(true));
-            steps.push(dotnet_step(
-                "DEBIAN_FRONTEND=noninteractive apt-get install -y dotnet-sdk-8.0 dotnet-sdk-10.0",
-            ));
             (format!("zorin-{major}-winehq-{codename}"), steps)
         }
         "pop" => {
             let mut steps = Vec::new();
             add_winehq_repo(&mut steps, "ubuntu/dists/jammy/winehq-jammy.sources");
             steps.push(winehq_install_step(true));
-            steps.push(dotnet_step(
-                "DEBIAN_FRONTEND=noninteractive apt-get install -y dotnet-sdk-8.0",
-            ));
             ("pop-winehq-jammy".to_string(), steps)
         }
         _ => {
@@ -214,9 +198,6 @@ fn ubuntu_plan(os: &OsRelease) -> (String, Vec<PackageStep>) {
                 let mut steps = Vec::new();
                 add_winehq_repo(&mut steps, "ubuntu/dists/jammy/winehq-jammy.sources");
                 steps.push(winehq_install_step(true));
-                steps.push(dotnet_step(
-                    "DEBIAN_FRONTEND=noninteractive apt-get install -y dotnet-sdk-8.0 dotnet-sdk-10.0",
-                ));
                 ("ubuntu-winehq-jammy".to_string(), steps)
             }
         }
@@ -236,16 +217,10 @@ fn ubuntu_official_plan(major: u32, minor: u32) -> (String, Vec<PackageStep>) {
             "Install Wine and dependencies",
             "DEBIAN_FRONTEND=noninteractive apt-get install -y wine wine64 wine32 libwine libwine:i386 fonts-wine winetricks wget curl 7zip tar jq zstd xz-utils pciutils unzip",
         ));
-        steps.push(dotnet_step(
-            "DEBIAN_FRONTEND=noninteractive apt-get install -y dotnet-sdk-10.0",
-        ));
     } else {
         steps.push(PackageStep::root(
             "Install Wine and dependencies",
             "DEBIAN_FRONTEND=noninteractive apt-get install -y wine wine64 wine32 libwine libwine:i386 fonts-wine winetricks wget curl p7zip-full tar jq zstd xz-utils pciutils unzip",
-        ));
-        steps.push(dotnet_step(
-            "DEBIAN_FRONTEND=noninteractive apt-get install -y dotnet-sdk-8.0 dotnet-sdk-10.0",
         ));
     }
     (format!("ubuntu-{major}.{minor}-official"), steps)
@@ -278,20 +253,13 @@ fn winehq_install_step(with_winetricks: bool) -> PackageStep {
     )
 }
 
-fn dotnet_step(script: &str) -> PackageStep {
-    PackageStep::root_optional("Install .NET SDKs (optional)", script)
-}
-
 fn fedora_plan() -> (String, Vec<PackageStep>) {
     (
         "fedora".to_string(),
-        vec![
-            PackageStep::root(
-                "Install Wine and build dependencies",
-                "dnf install -y wine winetricks wget curl p7zip p7zip-plugins tar jq zstd xz pciutils unzip",
-            ),
-            dotnet_step("dnf install -y dotnet-sdk-8.0 dotnet-sdk-10.0"),
-        ],
+        vec![PackageStep::root(
+            "Install Wine and dependencies",
+            "dnf install -y wine winetricks wget curl p7zip p7zip-plugins tar jq zstd xz pciutils unzip",
+        )],
     )
 }
 
@@ -301,11 +269,9 @@ fn suse_plan() -> (String, Vec<PackageStep>) {
         vec![
             PackageStep::root("Refresh package lists", "zypper --non-interactive refresh"),
             PackageStep::root(
-                "Install Wine and build dependencies",
+                "Install Wine and dependencies",
                 "zypper --non-interactive install -y wine winetricks wget curl 7zip tar jq zstd xz pciutils unzip",
             ),
-            dotnet_step("zypper --non-interactive install -y dotnet-sdk-10.0"),
-            dotnet_step("zypper --non-interactive install -y dotnet-sdk-8.0"),
         ],
     )
 }
@@ -715,13 +681,30 @@ mod tests {
     }
 
     #[test]
-    fn ubuntu_2604_uses_7zip_and_no_dotnet8() {
+    fn ubuntu_2604_uses_7zip() {
         let plan = plan_for("ID=ubuntu\nVERSION_ID=\"26.04\"\n");
         let scripts = scripts(&plan);
         assert!(scripts.contains(" 7zip "));
         assert!(!scripts.contains("p7zip-full"));
-        assert!(scripts.contains("dotnet-sdk-10.0"));
-        assert!(!scripts.contains("dotnet-sdk-8.0"));
+    }
+
+    #[test]
+    fn no_plan_needs_a_dotnet_sdk() {
+        for text in [
+            "ID=arch\n",
+            "ID=fedora\n",
+            "ID=opensuse-tumbleweed\nID_LIKE=suse\n",
+            "ID=pika\n",
+        ]
+        .into_iter()
+        .chain(
+            ["22.04", "24.04", "26.04"]
+                .map(|v| format!("ID=ubuntu\nVERSION_ID={v}\n"))
+                .iter()
+                .map(String::as_str),
+        ) {
+            assert!(!scripts(&plan_for(text)).contains("dotnet"), "{text}");
+        }
     }
 
     #[test]
@@ -743,7 +726,6 @@ mod tests {
 
         let pop = plan_for("ID=pop\nVERSION_ID=\"22.04\"\nID_LIKE=\"ubuntu debian\"\n");
         assert_eq!(pop.flavor, "pop-winehq-jammy");
-        assert!(!scripts(&pop).contains("dotnet-sdk-10.0"));
     }
 
     #[test]
@@ -794,10 +776,12 @@ mod tests {
 
     #[test]
     fn batched_pkexec_combines_steps() {
-        let plan = plan_for("ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n");
+        let mut plan = plan_for("ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n");
+        plan.steps
+            .push(PackageStep::root_optional("Optional", "true"));
         let script = batched_pkexec_script(&plan);
-        assert!(script.contains("==> [1/4]"));
-        assert!(script.contains("==> [4/4]"));
+        assert!(script.contains("==> [1/3]"));
+        assert!(script.contains("==> [3/3]"));
         assert!(script.contains("|| exit $?"));
         assert!(script.contains(OPT_FAIL_MARKER));
     }
